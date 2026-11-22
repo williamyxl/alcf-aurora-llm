@@ -35,7 +35,7 @@ Repro: `qsub laguna-s-2.1/vllm/standalone_eager_check.pbs` or `qsub -v REPO=$PWD
 4. TASK2 `serve_local_llm.sh` (rovi-anl-tasks, read only):
    - Last runs (9107772 to 9108001) died with `libpti_view.so.0: cannot open shared object file`, because `vllm_env` was skipped and the framework lib paths were never set up.
    - `$EAGER_FLAG` is never defined, so the `laguna_eager` recipe ran with `enforce_eager=False` (see `serve_9106439` log). That is inductor/graph mode, not eager.
-   - The `LAGUNA_DEBUG_REPORT` conclusion that Laguna/MoE is incompatible with Triton on XPU is wrong. It is an environment shadowing problem, and gpt-oss only worked because it avoids the inductor path.
+   - The `LAGUNA_DEBUG_REPORT` conclusion that Laguna/MoE is incompatible with Triton on XPU is wrong. It is an environment shadowing problem. gpt-oss and the first Laguna eager run (2026-11-16) worked because they ran before the pip `triton 3.8.0` was installed into the user site (2026-11-18 04:43); the first failing log is 2026-11-18 15:06. (An earlier version of this note said gpt-oss avoids the inductor path; that was not supported by the logs.)
 5. The first run in `laguna-eager.o9106464` hit the walltime. Load takes about 12.5 min, so the 59-minute walltime is fine, but the bench plus first-run compile time is not trivial.
 
 ## Recommended changes (not applied outside this repo)
