@@ -59,17 +59,34 @@ async def handle(reader, writer, lb):
         out = b"%s %s HTTP/1.1\r\n" % (method.encode(), path.encode())
         out += b"Host: %s\r\n" % host.encode()
         for hl in headers.split(b"\r\n"):
-            if hl and not hl.lower().startswith(b"host:"):
+            # drop hop-by-hop headers: the LB reads the backend until EOF, so each backend connection must be one-shot
+            if hl and not hl.lower().startswith((b"host:", b"connection:", b"keep-alive:", b"proxy-connection:")):
                 out += hl + b"\r\n"
+        out += b"Connection: close\r\n"
         out += b"\r\n" + body
         bwr.write(out); await bwr.drain()
 
-        # stream response back
+        # stream response back. The backend connection is one-shot (Connection: close), so tell the client the same:
+        # rewrite the response head to say "Connection: close", otherwise a keep-alive client reuses a socket we closed.
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = await bre.read(65536)
+            if not chunk: break
+            head += chunk
+        if b"\r\n\r\n" in head:
+            h, rest = head.split(b"\r\n\r\n", 1)
+            lines = [l for l in h.split(b"\r\n") if not l.lower().startswith((b"connection:", b"keep-alive:"))]
+            lines.append(b"Connection: close")
+            writer.write(b"\r\n".join(lines) + b"\r\n\r\n" + rest)
+        else:
+            writer.write(head)
+        await writer.drain()
         while True:
             chunk = await bre.read(65536)
             if not chunk: break
             writer.write(chunk); await writer.drain()
         bwr.close()
+        writer.close()
     except Exception as e:
         try: writer.close()
         except Exception: pass

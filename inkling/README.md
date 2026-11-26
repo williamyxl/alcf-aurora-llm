@@ -9,4 +9,4 @@ llama.cpp only. vLLM does not work, for two reasons: only GGUF weights are local
 | `llamacpp/RPC_MULTINODE.md` | multi-node over ggml-rpc (build with `RPC=1`) |
 
 Needs the `inkling` llama.cpp build (PR 25731). Setup: `bash inkling/download_gguf.sh` (UD-IQ1_S, ~250 GB).
-`training/` is a July 2026 LoRA/FSDP smoke test that no longer reproduces (see its README).
+`training/` is a LoRA/FSDP smoke test that no longer reproduces (see its README).

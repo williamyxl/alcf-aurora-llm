@@ -1,0 +1,1 @@
+graph_dflash8 | 0 | 8 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --max-num-seqs 32 --max-num-batched-tokens 16384 --reasoning-parser poolside_v1 --speculative-config {"method":"dflash","model":"/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/data/models/drafters/laguna-s-2.1-dflash","num_speculative_tokens":8}

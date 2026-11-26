@@ -1,0 +1,19 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=00:59:00
+#PBS -q debug-scaling
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N n3super-tp8
+#PBS -j oe
+# Submit from the repo root:   qsub -v REPO=$PWD nemotron-3-super/vllm/api_bench_tp8.pbs
+cd "${REPO:?pass -v REPO=<repo root>}"
+source common/env.sh
+# Nemotron-3-Super-120B-A12B BF16, 1 x TP8, eager, top-k=22 overlay. HTTP test: reasoning split (nemotron_v3), JSON-only, tool call, concurrency.
+# Settings follow the model card where they apply to XPU: temperature 1.0 / top_p 0.95, --reasoning-parser nemotron_v3, qwen3_coder tool parser.
+# NOT used (CUDA-only on this card): --kv-cache-dtype fp8, --mamba-backend flashinfer, --enable-expert-parallel, cudagraph flags, MTP speculation.
+# Load ~25 min for 247 GB, so the sweep is short.  Output: logs/n3super_tp8.out (CHECK_JSON=, API_JSON=)
+OVERLAY_KERNELS=1 TAG=n3super_tp8 MODEL="$MODELS/nemotron-3-super/bf16-hf" SERVED=nemotron-3-super NREP=1 TPE=8 MML=32768 MNS=32 KVGIB=4 MEMUTIL=0.92 \
+LEVELS="1 8 32" MAXTOK=256 LOAD_TIMEOUT=2400 TOOLS=1 SAMPLE="--temperature 1.0 --top-p 0.95 --max-tokens 1500" \
+EXTRA_ARGS="--trust-remote-code --reasoning-parser nemotron_v3 --enable-auto-tool-choice --tool-call-parser qwen3_coder" common/vllm/api_bench.sh

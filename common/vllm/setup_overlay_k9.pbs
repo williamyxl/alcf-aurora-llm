@@ -1,0 +1,12 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l walltime=00:59:00
+#PBS -q debug-scaling
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N overlay-k9
+#PBS -j oe
+# Builds a second _moe_C overlay with top-k 9 and 22 into $OVERLAY/kernels9 (leaves $OVERLAY/kernels, used by running jobs, untouched).
+# qsub -v REPO=$PWD common/vllm/setup_overlay_k9.pbs
+cd "${REPO:?pass -v REPO=<repo root>}"
+KPATCH=topk9_22.patch KOUT=kernels9 JOBS=48 bash common/vllm/setup_overlay.sh kernels

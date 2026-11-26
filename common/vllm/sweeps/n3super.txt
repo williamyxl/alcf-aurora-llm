@@ -1,0 +1,4 @@
+# Nemotron-3-Super 120B-A12B (BF16 247 GB), TP8 needs all tiles, so ONE variant per job. Edit this file to pick it (VARIANT_SEL selects a line).
+eager_base | 0 | 8 | | --trust-remote-code --enforce-eager --max-num-seqs 32 --reasoning-parser nemotron_v3
+graph_b16k | 0 | 8 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --trust-remote-code --max-num-seqs 32 --max-num-batched-tokens 16384 --reasoning-parser nemotron_v3
+graph_mtp  | 0 | 8 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --trust-remote-code --max-num-seqs 32 --max-num-batched-tokens 16384 --reasoning-parser nemotron_v3 --speculative-config {"method":"nemotron_h_mtp","num_speculative_tokens":3}

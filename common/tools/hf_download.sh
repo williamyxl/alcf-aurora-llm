@@ -14,7 +14,9 @@ export HF_HOME="${HF_HOME:-$DATA/.hf_cache}" HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_O
 unset HF_HUB_OFFLINE
 complete() {
   [ -n "$(ls "$DEST"/*.gguf 2>/dev/null)" ] && [ ! -f "$DEST/model.safetensors.index.json" ] && [ -z "$(find "$DEST" -name '*.incomplete' 2>/dev/null)" ] && return 0
-  local idx="$DEST/model.safetensors.index.json"; [ -f "$idx" ] || return 1
+  local idx="$DEST/model.safetensors.index.json"
+  [ ! -f "$idx" ] && [ -s "$DEST/model.safetensors" ] && [ -z "$(find "$DEST" -name '*.incomplete' 2>/dev/null)" ] && return 0   # single-file checkpoint
+  [ -f "$idx" ] || return 1
   [ -z "$(find "$DEST" -name '*.incomplete' 2>/dev/null)" ] || return 1
   local want have; want=$(python3 -c "import json;print(len(set(json.load(open('$idx'))['weight_map'].values())))")
   have=$(ls "$DEST"/*.safetensors 2>/dev/null | wc -l); [ "$have" -ge "$want" ]

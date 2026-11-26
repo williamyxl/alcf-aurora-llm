@@ -1,0 +1,5 @@
+# Laguna XS 2.1 (67 GB BF16, does not fit one 64 GB tile): tensor-parallel width, eager vs graph. 2+2+4+4 = 12 tiles.
+eager_tp2      | 0  | 2 |                                | --enforce-eager --max-num-seqs 64 --max-num-batched-tokens 16384
+graph_tp2      | 2  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1    | --max-num-seqs 64 --max-num-batched-tokens 16384
+eager_tp4      | 4  | 4 |                                | --enforce-eager --max-num-seqs 64 --max-num-batched-tokens 16384
+graph_tp4      | 8  | 4 | VLLM_XPU_ENABLE_XPU_GRAPH=1    | --max-num-seqs 64 --max-num-batched-tokens 16384

@@ -1,22 +1,28 @@
-# Nemotron 3.5 Super VL (multimodal VL, 8B experts top-2)
+# Nemotron 3.5 Super VL (NVIDIA, 120B-A12B, vision + audio + text)
 
-Multimodal vision-language model. Runs on both engines.
+`nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16`, architecture `NemotronH_Omni_Reasoning_V3`, 88 layers (40 Mamba, 40 MoE, 8 attention), 512 experts top-22, 12B active, BF16 249 GB (63 shards), native context 1,048,576. The language backbone is initialised from Nemotron 3 Super Base. Card sampling for text: temperature 1.0, top_p 0.95. The complete result tables are in [`docs/RESULTS.md`](../docs/RESULTS.md) (section 3).
 
-| Engine | Recipe | Result |
-|---|---|---|
-| vLLM, INT4 w4a16 | `vllm/serve_int4_patched.pbs` (needs `OVERLAY_KERNELS=1`) | 7.8 tok/s single, 115 tok/s at 16-way, quality OK |
-| llama.cpp, UD-IQ2_M, 1 tile (experts on CPU) | `llamacpp/single_tile_moecpu.pbs` | 7.1 tok/s decode, TTFT 2.7 s; aggregate flat ~6-7 tok/s c=1..32 |
-| llama.cpp, 3 x 4 tiles full-XPU | `llamacpp/dp3_fullxpu.pbs` | 12.9 / 13.9 / 15.7 tok/s at c=1/4/8 |
+## How it has to be served here
+- vLLM 0.26.1 registers `NemotronH_Super_Omni_Reasoning_V3` (same class), not `..._Omni_Reasoning_V3`, so pass `--hf-overrides '{"architectures":["NemotronH_Super_Omni_Reasoning_V3"]}' --trust-remote-code`; disable vision and audio for text use with `--limit-mm-per-prompt '{"image":0,"video":0,"audio":0}'`.
+- `OVERLAY_KERNELS=1` (top-k 22 kernel), TP8, eager. XPU graph and a drafter were not tried on this model; the text-only Nemotron-3-Super (`nemotron-3-super/`) gains 2.2x from the graph and 4.9x with its MTP head.
+- **`--reasoning-parser nemotron_v3` is required**: without it the model writes its reasoning into the answer text. Also pass `--enable-auto-tool-choice --tool-call-parser qwen3_coder`.
+- Every worker prints "Unexpected gate/up projection names: up_proj". This is expected: the experts are non-gated relu2, and Nemotron-3-Ultra prints it too.
+- `FETCH=1 bash nemotron-3-5-super-vl/download.sh` downloads a private copy; otherwise `data/models/nemotron-3-5-super-vl/bf16-hf` must already point at one.
 
-## vLLM: why the patched kernel
-Ultra routes each token to 22 of 512 experts. Stock `vllm_xpu_kernels` (0.1.11.x) only has top-k dispatch for {1,2,3,4,6,7,8,10} and raises `RuntimeError: Unsupported TopK value`. `common/vllm/kernels/topk22.patch` adds 22 in two tables; `common/vllm/setup_overlay.sh kernels` rebuilds `_moe_C` (about ten minutes, compute node) and `OVERLAY_KERNELS=1` loads it. With it the model loads (INT4, hybrid Mamba2 + MoE) and generates correctly.
+Run: `qsub -v REPO=$PWD nemotron-3-5-super-vl/vllm/api_bench_tp8.pbs`.
 
-Limits found: the recipe uses `--max-num-seqs 16 --max-model-len 2048`; a larger batch ran out of XPU resources (`UR_RESULT_ERROR_OUT_OF_RESOURCES`) on one node. Weight loading takes ~33 min for 293 GB, so the run needs the full 59-min debug walltime. Eager only (XPU graph untested). The top-k=22 path is functionally verified, not tuned; the 115 tok/s figure is at 16-way and will not match gpt-oss.
+## Measured (vLLM 0.26.1, 1 x TP8, eager, BF16, ctx 32768, max-num-seqs 32, 256 output tokens)
+| Check | Result |
+|---|---|
+| chat, reasoning split (`nemotron_v3`) | ok; reasoning in `reasoning_content` (741 characters), answer clean |
+| JSON-only reply | ok, no `<think>` leaked |
+| tool call (`qwen3_coder`) | ok |
+| load | 736 s |
 
-## Setup
-```
-bash nemotron-3-5-super-vl/download_hf_w4a16.sh          # vLLM INT4, 293 GB
-bash nemotron-3-5-super-vl/download_gguf.sh               # llama.cpp, QUANT=UD-IQ2_M default
-qsub -v REPO=$PWD common/vllm/setup_overlay.pbs      # builds the top-k=22 kernel once
-```
-llama.cpp details and the CPU-bound explanation: `llamacpp/MEASUREMENTS.md`, `llamacpp/FINDINGS.md`.
+| Concurrent requests | per-request decode | node aggregate | req/s | TTFT p50 |
+|---|---:|---:|---:|---:|
+| 1 | 9.4 tok/s | 9.4 tok/s | 0.037 | 0.14 s |
+| 8 | 8.8 | 68.9 | 0.269 | 0.41 s |
+| 32 | 9.0 | 285.2 | 1.114 | 0.40 s |
+
+About 25% slower per request than the text-only Nemotron-3-Super in eager mode (12.7 tok/s); the 32-way aggregate is higher (285 vs 241 tok/s) because the runs used different `--max-num-seqs` and KV settings (one run each). For text-only work prefer `nemotron-3-super/` (no vision stack, no architecture override).

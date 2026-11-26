@@ -1,0 +1,19 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=00:59:00
+#PBS -q debug-scaling
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N n35svl-tp8
+#PBS -j oe
+# Submit from the repo root:   qsub -v REPO=$PWD nemotron-3-5-super-vl/vllm/api_bench_tp8.pbs
+cd "${REPO:?pass -v REPO=<repo root>}"
+source common/env.sh
+# Nemotron 3.5 Super VL 120B-A12B BF16, text-only use, 1 x TP8, eager, top-k=22 overlay. The checkpoint declares NemotronH_Omni_Reasoning_V3;
+# vLLM 0.26.1 registers ..._Super_Omni_Reasoning_V3 (same class), so the architecture is overridden. The "Unexpected gate/up projection names: up_proj"
+# warning is expected (non-gated relu2 experts; Nemotron-3-Ultra prints it too and works). Vision/audio disabled.
+# Always pass --reasoning-parser nemotron_v3: without it the reasoning text ends up in the answer.
+OVERLAY_KERNELS=1 TAG=n35svl_tp8 MODEL="$MODELS/nemotron-3-5-super-vl/bf16-hf" SERVED=nemotron-3.5-super-vl NREP=1 TPE=8 MML=32768 MNS=32 KVGIB=4 MEMUTIL=0.90 \
+LEVELS="1 8 32" MAXTOK=256 LOAD_TIMEOUT=2400 TOOLS=1 SAMPLE="--temperature 1.0 --top-p 0.95 --max-tokens 1500" \
+EXTRA_ARGS="--trust-remote-code --hf-overrides {\"architectures\":[\"NemotronH_Super_Omni_Reasoning_V3\"]} --limit-mm-per-prompt {\"image\":0,\"video\":0,\"audio\":0} --reasoning-parser nemotron_v3 --enable-auto-tool-choice --tool-call-parser qwen3_coder" common/vllm/api_bench.sh

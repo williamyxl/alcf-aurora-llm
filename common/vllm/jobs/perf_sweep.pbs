@@ -1,0 +1,16 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=00:59:00
+#PBS -q debug-scaling
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -j oe
+# qsub -N sw-<name> -v REPO=$PWD,KEY=<models.sh key>,VARIANTS=common/vllm/sweeps/<file>.txt[,BENCH_ARGS="--quick",KVGIB=12,MML=32768] common/vllm/jobs/perf_sweep.pbs
+cd "${REPO:?pass -v REPO=<repo root>}"
+source common/env.sh; source common/vllm/models.sh
+cfg "${KEY:?pass KEY}" || exit 2
+[ "$OVERLAY_KERNELS" != 0 ] && export OVERLAY_KERNELS
+export MODEL SERVED KVGIB="${KVGIB_OVERRIDE:-$KVGIB}" MEMUTIL TAG="${TAG:-sw_$KEY}" BENCH_ARGS="${BENCH_ARGS//+/ }"
+export VARIANTS="$REPO/${VARIANTS#$REPO/}"
+common/vllm/perf_sweep.sh

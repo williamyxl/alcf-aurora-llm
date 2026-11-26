@@ -1,0 +1,7 @@
+# Laguna XS 2.1 (33B MoE, 67 GB BF16): TP2 unless noted. Baseline = eager with default batching, as in the plain HTTP recipe.
+eager_base     | 0  | 2 |                                | --enforce-eager --max-num-seqs 64 --reasoning-parser poolside_v1
+graph          | 2  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1    | --max-num-seqs 64 --reasoning-parser poolside_v1
+graph_b16k     | 4  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1    | --max-num-seqs 64 --max-num-batched-tokens 16384 --reasoning-parser poolside_v1
+graph_b4k      | 6  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1    | --max-num-seqs 64 --max-num-batched-tokens 4096 --reasoning-parser poolside_v1
+eager_b16k     | 8  | 2 |                                | --enforce-eager --max-num-seqs 64 --max-num-batched-tokens 16384 --reasoning-parser poolside_v1
+graph_noprefix | 10 | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1    | --max-num-seqs 64 --max-num-batched-tokens 8192 --no-enable-prefix-caching --reasoning-parser poolside_v1

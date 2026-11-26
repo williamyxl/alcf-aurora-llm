@@ -1,0 +1,2 @@
+# Laguna S 2.1 (219 GB BF16): TP8 uses 8 tiles, one variant per run.
+graph_b16k | 0 | 8 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --max-num-seqs 32 --max-num-batched-tokens 16384 --reasoning-parser poolside_v1

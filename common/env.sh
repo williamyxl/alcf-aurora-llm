@@ -45,10 +45,11 @@ vllm_env() {
   unset PYTHONUSERBASE
 }
 # Compose PYTHONPATH from optional overlays:  OVERLAY_TF=1 (transformers 5.23 + Beam/Muse rope shim)
-#                                              OVERLAY_KERNELS=1 (vllm_xpu_kernels with top-k=22 _moe_C)
+#                                              OVERLAY_KERNELS=1 (vllm_xpu_kernels with top-k=22 _moe_C), =9 (top-k 9 and 22)
 vllm_overlays() {
   local pp=""
   [ "${OVERLAY_KERNELS:-0}" = "1" ] && pp="$OVERLAY/kernels:$pp"
+  [ "${OVERLAY_KERNELS:-0}" = "9" ] && pp="$OVERLAY/kernels9:$pp"     # top-k 9 and 22 (Nemotron-3.5-Bolt-74B); built with KPATCH=topk9_22.patch KOUT=kernels9
   [ "${OVERLAY_TF:-0}" = "1" ] && pp="$pp$OVERLAY/shim:$OVERLAY/py:"
   [ -n "$pp" ] && export PYTHONPATH="${pp}${PYTHONPATH:-}"
   [ "${XPUGRAPH:-0}" = "1" ] && export VLLM_XPU_ENABLE_XPU_GRAPH=1

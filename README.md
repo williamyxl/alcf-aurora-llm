@@ -5,49 +5,59 @@ One folder per model; each has `llamacpp/` and `vllm/` recipes, a README with me
 
 ## Results at a glance
 
-Measured 2026-07 to 2026-11 on the `debug` / `debug-scaling` queues. "Conc" = aggregate generation tok/s under concurrent load. **Single-stream and conc come from different runs and settings; read each model README before comparing.**
+One row per model and configuration, all on one Aurora node (12 tiles), single runs, no error bars. "Decode" is single-stream tok/s; "node aggregate" is generation tok/s summed over all engines of the node under concurrent load (concurrency in the last column). Full tables with TTFT, prefill, ITL, accept rates and every variant are in [`docs/RESULTS.md`](docs/RESULTS.md); the model list and what does not run is in [`docs/MODELS.md`](docs/MODELS.md).
+Modes: **eager** = `--enforce-eager`; **graph** = XPU graph; **16k** = `--max-num-batched-tokens 16384`; **drafter** = speculative decoding.
 
-| Model | Best vLLM recipe | vLLM result | Best llama.cpp recipe | llama.cpp result |
-|---|---|---|---|---|
-| [gpt-oss-120b](gpt-oss-120b/) MXFP4 | 6 x TP2 data parallel; 1 x TP4 + XPU graph | **11860 tok/s conc** (92.7 req/s); **60.0 tok/s** single | 1 tile, MoE on CPU | **42.4 tok/s** single |
-| [Laguna S 2.1](laguna-s-2.1/) BF16 | TP8 + XPU graph; graph and eager both re-verified 2026-11-21 ([`RUN_LAGUNA.md`](laguna-s-2.1/vllm/RUN_LAGUNA.md)) | **2342 tok/s conc** (18.3 req/s); **36.6 tok/s** single (graph). Eager: 1350 tok/s conc, 14.3 single | not tried | |
-| [Nemotron-3-Ultra](nemotron-3-ultra/) 550B | INT4, TP8, patched top-k=22 kernel | 115 tok/s at 16-way; 7.8 single | 3 x 4 tiles full-XPU | 15.7 tok/s at 8-way; 7.1 single (1 tile) |
-| [Nemotron 3.5 Super VL](nemotron-3-5-super-vl/) 8B | INT4, TP8, patched top-k=22 kernel | 7.8 tok/s single, 115 tok/s at 16-way, quality OK | 3 x 4 tiles full-XPU | 12.9 / 13.9 / 15.7 tok/s at c=1/4/8; 7.1 single (1 tile) |
-| [Nemotron-4-340B](nemotron-4-340b/) dense | BF16 = 1 TB, **does not fit one node** (768 GB HBM); FP8 runs but **output is garbage** | not usable | 2 x 6 tiles | 6.6 tok/s at 8-way; 2.4 single |
-| [Inkling](inkling/) ~975B | not supported (NVIDIA-only model code, GGUF-only weights) | n/a | 12 tiles pure GPU | 17.1 tok/s at 128 seq; 6.6 single |
-| [Beam 1.0](beam-1.0/) 501B | **blocked** (model build, memory) | n/a | no arch | |
-| [Muse Spark Open](muse-spark-open/) 816B | **blocked** (memory; 1.5 TB BF16) | n/a | no arch | |
+| Model | Engine and layout | Mode | Decode (tok/s) | TTFT 4k prompt (ms) | Node aggregate (tok/s) | Concurrency |
+|---|---|---|---:|---:|---:|---|
+| gpt-oss-120b MXFP4 | vLLM 6 x TP2 | eager | - | - | **11,860** | 128 per engine |
+| gpt-oss-120b MXFP4 | vLLM 1 x TP4 | graph | 60.0 | 30 (short prompt) | - | - |
+| gpt-oss-120b MXFP4 | llama.cpp 1 tile, MoE on CPU | - | 42.4 | - | - | - |
+| gpt-oss-20b MXFP4 | vLLM 12 x TP1 | eager | 57.1 | 395 | 21,944 | 64 per engine |
+| gpt-oss-20b MXFP4 | vLLM 12 x TP1 | graph + 16k | 96.7 | 400 | 21,281 | 64 per engine |
+| gpt-oss-20b MXFP4 | vLLM 1 tile | graph + EAGLE3 drafter | 112.9 (natural text) | 442 | - | - |
+| Laguna XS 2.1 33B MoE | vLLM 6 x TP2 | eager | 14.9 | 274 | 3,610 | 64 per engine |
+| Laguna XS 2.1 33B MoE | vLLM 6 x TP2 | graph + 16k | 44.6 | 252 | 5,950 | 64 per engine |
+| Laguna XS 2.1 33B MoE | vLLM 6 x TP2 | graph + 16k + DFlash drafter | 61.3 (116.2 natural text, 1 engine) | 266 | 3,934 | 32 per engine |
+| Laguna S 2.1 BF16 | vLLM 1 x TP8 | eager | 13.6 to 14.3 | - | 1,352 | 128 |
+| Laguna S 2.1 BF16 | vLLM 1 x TP8 | graph (+ 16k for TTFT) | 36.6 to 37.0 | 323 | 2,342 to 2,423 | 128 |
+| Laguna S 2.1 BF16 | vLLM 1 x TP8 | graph + 16k + DFlash drafter | 75.5 (natural text) | 354 | - | - |
+| Laguna S 2.1 INT4 | vLLM 3 x TP4 | eager | 12.1 | - | 1,919 | 64 per engine |
+| Nemotron-3-Nano 30B-A3B | vLLM 6 x TP2 | eager | 15.7 | 680 | 4,520 | 64 per engine |
+| Nemotron-3-Nano 30B-A3B | vLLM 6 x TP2 | graph + 16k | 58.3 | 273 | 6,316 | 64 per engine |
+| Nemotron-3.5-Lightning 30B-A3B | vLLM 6 x TP2 | eager | 16.5 | - | 5,473 | 64 per engine |
+| Nemotron-3-Super 120B-A12B | vLLM 1 x TP8 | eager | 12.7 | - | 241 | 32 |
+| Nemotron-3-Super 120B-A12B | vLLM 1 x TP8 | graph + 16k | 28.4 | 508 | 296 | 16 |
+| Nemotron-3-Super 120B-A12B | vLLM 1 x TP8 | graph + 16k + built-in MTP head | **61.7** (natural text) | 557 | 282 | 16 |
+| Nemotron-3.5 Super VL 120B-A12B | vLLM 1 x TP8 | eager | 9.4 | - | 285 | 32 |
+| Nemotron-3.5-Bolt-74B-A9B | vLLM 3 x TP4 (top-k 9 kernel) | eager | 8.2 | - | 809 | 32 per engine |
+| Nemotron-3-Ultra 550B INT4 | vLLM 1 x TP8 | eager | 7.8 | - | 115 | 16 |
+| Nemotron-3-Ultra 550B UD-IQ2_M | llama.cpp 3 x 4 tiles | - | - | - | 15.7 | 8 per instance |
+| Nemotron-3-Ultra 550B UD-IQ2_M | llama.cpp 1 tile, experts on CPU | - | 7.1 | - | - | - |
+| Gemma 4 26B-A4B | vLLM 6 x TP2 | eager | 13.8 | - | 3,563 | 64 per engine |
+| Gemma 4 26B-A4B | vLLM 6 x TP2 | graph + 16k | 39.4 | - | 5,446 | 64 per engine |
+| Gemma 4 31B dense | vLLM 6 x TP2 | eager | 12.6 | 2,976 | 2,810 | 64 per engine |
+| Gemma 4 31B dense | vLLM TP4 | graph | 23.9 (natural text) | 1,700 | - | - |
+| Gemma 4 31B dense | vLLM 3 x TP4 | graph + 16k + MTP assistant drafter x5 | 53.2 | - | 745 | 8 per engine |
+| Gemma 4 31B QAT w4a16 | vLLM 12 x TP1 | eager | 19.2 | - | 4,293 | 64 per engine |
+| Granite 4.2-30b dense | vLLM 6 x TP2 | eager | 19.4 | - | 5,752 | 64 per engine |
+| Granite 4.0-h-small hybrid | vLLM 6 x TP2 | eager | 11.1 | - | 2,470 | 64 per engine |
+| Olmo 3.1 32B Think / Instruct | vLLM 6 x TP2 | eager | 14.8 / 14.2 | - | 3,940 / 2,656 | 64 per engine |
+| Trinity-Mini 26B | vLLM 6 x TP2 | eager | 16.2 | - | 5,596 | 64 per engine |
+| Trinity-Large-Thinking 398B W4A16 | vLLM 1 x TP8 | eager | 9.3 | - | 268 | 32 |
+| Nemotron-4-340B i1-Q4_K_M | llama.cpp 2 x 6 tiles | - | 2.4 | 2,375 (short prompt) | 6.6 | 8 per instance |
+| Inkling ~975B UD-IQ1_S | llama.cpp 12 tiles | - | 6.57 | 2,300 | 17.1 | 128 sequences |
+| Nemotron-4-340B FP8 | vLLM 1 x TP8 | eager | output is garbage, not usable | | | |
+| Beam 1.0 501B, Muse Spark Open 816B | not servable here | | | | | |
 
-What produced the gains (details in [`docs/ENGINES.md`](docs/ENGINES.md)):
-- **XPU graph** (`XPUGRAPH=1`, no `--enforce-eager`): 2.3x single-stream on gpt-oss, 2.7x on Laguna. It was off in every earlier benchmark.
-- **More, smaller engines**: 6 x TP2 beats 3 x TP4 by 73% on gpt-oss.
-- **A rebuilt `_moe_C` kernel** (top-k 22) is what lets vLLM run Nemotron-3-Ultra.
-- **Avoid FP8 on PVC**: slower (Laguna, ~5x) or wrong (Nemotron-4).
-
-## August vs November 2026
-
-Same model paired where both periods measured it. Single-stream = one request at a time; high concurrency = aggregate generation tok/s under load. Layouts differ for some concurrency pairs (see notes). N/A = not measured with that metric. Chart: `docs/figures/then_vs_now.png`. Table and chart come from the same data in `common/tools/plot_then_vs_now.py` (regenerate both with `python3 common/tools/plot_then_vs_now.py --readme`).
-
-<!-- then-vs-now:start -->
-| Model — engine, layout | Prefill tok/s (Aug / Nov) | Generation tok/s (Aug / Nov) | TTFT ms (Aug / Nov) | High-concurrency gen tok/s (Aug / Nov) |
-|---|---:|---:|---:|---:|
-| gpt-oss-120b MXFP4 — llama.cpp, 1 tile MoE->CPU | 41.4 / 48.6 | 41.6 / 42.4 | 411 / N/A | 417 / 194 |
-| gpt-oss-120b MXFP4 — vLLM, 1 x TP4 eager | N/A / 1,977 | N/A / 26.3 | N/A / 44 | N/A / N/A |
-| gpt-oss-120b MXFP4 — vLLM, 1 x TP4 XPU graph | N/A / 2,887 | N/A / 60.0 | N/A / 30 | N/A / N/A |
-| gpt-oss-120b MXFP4 — vLLM, node-level data parallel | N/A / N/A | N/A / N/A | N/A / N/A | 4,565 / 11,860 |
-| Laguna S 2.1 BF16 — vLLM, TP8 XPU graph | N/A / 1,069 | N/A / 36.6 | N/A / 58 | N/A / 2,342 |
-| Nemotron-3-Ultra UD-IQ2_M — llama.cpp, 1 tile MoE->CPU | 11.9 / N/A | 7.1 / 7.8 | 2,670 / N/A | N/A / N/A |
-| Nemotron-3-Ultra UD-IQ2_M — llama.cpp, 3 x 4 tiles DP | N/A / N/A | N/A / N/A | N/A / N/A | 15.6 / 15.7 |
-| Nemotron-3-Ultra INT4 — vLLM, TP8 eager | N/A / 194 | N/A / 7.8 | N/A / 185 | N/A / 115 |
-| Nemotron-4-340B i1-Q4_K_M — llama.cpp, 6 tiles | 11.0 / N/A | 2.3 / 2.3 | 2,390 / 2,375 | 9.9 / 6.6 |
-| Inkling UD-IQ1_S — llama.cpp, 12 tiles | 8.7 / 6.2 | 6.7 / 6.6 | 2,300 / N/A | N/A / 17.1 |
-| Nemotron-4-340B FP8-Dynamic — vLLM, TP8 eager | N/A / N/A | N/A / N/A | N/A / N/A | N/A / N/A |
-<!-- then-vs-now:end -->
-
-Per-row sources are in the `DATA` list of that script. Notes:
-- **Same layout in both periods (a true pair):** Nemotron-3-Ultra llama.cpp 3×4-tile data-parallel, concurrency 15.6 → 15.7.
-- **Different layout or engine:** gpt-oss-120b node data-parallel (Aug 3×TP4 → Nov 6×TP2); gpt-oss llama.cpp (2 tiles both, different batch sizes); Nemotron-4-340B llama.cpp (3×4 → 2×6 tiles).
-- **Not reported:** Nemotron-4-340B FP8 on vLLM. The run completed, but its output is invalid, so every metric is N/A.
+What moves the numbers (all measured, details in [`docs/RESULTS.md`](docs/RESULTS.md) section 5 and [`docs/ENGINES.md`](docs/ENGINES.md)):
+- **XPU graph** (`VLLM_XPU_ENABLE_XPU_GRAPH=1`, no `--enforce-eager`): decode 2.2x to 3.1x on MoE and hybrid models, 1.2x on the dense Gemma 31B.
+- **`--max-num-batched-tokens 16384`**: up to 2x prefill on long prompts.
+- **Drafters** (Gemma MTP assistant, Laguna DFlash, gpt-oss EAGLE3, Nemotron-3-Super's built-in MTP head): 1.15x to 3.3x single-stream decode; they cost aggregate throughput except the Nemotron head.
+- **More, smaller engines**: 6 x TP2 beats 3 x TP4 by 73% on gpt-oss-120b; for dense models TP4 doubles prefill instead.
+- **Rebuilt `_moe_C` kernels** let vLLM run Nemotron-3-Ultra, Super and Super VL (top-k 22) and Bolt-74B (top-k 9).
+- **Always use the model's reasoning parser** (`nemotron_v3`, `gemma4`, `poolside_v1`, ...); without it the reasoning lands in the answer text.
+- **Avoid FP8 on PVC**: slower (Laguna S, about 5x) or wrong (Nemotron-4).
 
 ## Quick start
 ```bash
@@ -57,6 +67,12 @@ bash gpt-oss-120b/download.sh                          # login node: fetches wei
 qsub -v REPO=$PWD common/vllm/smoke_opt125m.pbs        # ~10 min stack check (needs the opt-125m weights, see below)
 qsub -v REPO=$PWD gpt-oss-120b/vllm/dp_6xtp2.pbs       # the headline recipe
 ```
+Serve and benchmark a US-made model (keys in `common/vllm/models.sh`; `TUNED=1` adds XPU graph + 16k batch; `*-fast` keys add a drafter):
+```bash
+bash common/tools/download_us_models.sh A               # login node: weights queue (B in parallel); drafters: common/tools/download_drafters.sh
+qsub -N api -v REPO=$PWD,MODELS_LIST=laguna-xs-2.1+nemotron-3-nano,TUNED=1 common/vllm/jobs/batch.pbs     # HTTP chat/JSON/tool check + concurrency sweep
+qsub -N sw -v REPO=$PWD,KEY=laguna-xs-2.1,VARIANTS=common/vllm/sweeps/laguna_xs_a.txt common/vllm/jobs/perf_sweep.pbs   # engine-variant sweep (TTFT, prefill, decode)
+```
 Every recipe is a small PBS script that sources `common/env.sh` and calls a shared launcher. Submit from the repo root with `-v REPO=$PWD`. The `#PBS` headers name account `MatSciAI`; use a different one with `qsub -A <account>` (command-line options override the header), and change queue with `qsub -q <queue>`. Results go to `logs/` (gitignored). vLLM tests print a `SERVE_JSON=` / `PERF_JSON=` / `CONC_JSON=` line.
 
 ## Layout
@@ -65,24 +81,29 @@ common/
   env.sh                site config: account, data dirs, module setup, engine switches (edit env.local.sh, not this)
   lib.sh                bash helpers
   vllm/                 run_bench.sh (single+concurrency), run_dp.sh (data parallel), serve_api.sh (OpenAI endpoint + LB),
-                        serve_conc.py, bench_single.py, bench_conc.py, setup_overlay.sh (transformers 5.23 + top-k22 kernel), kernels/topk22.patch
+                        serve_conc.py, bench_single.py, bench_conc.py, setup_overlay.sh (transformers 5.23 + top-k kernels), kernels/topk22.patch, topk9_22.patch,
+                        models.sh (per-model serve settings: parsers, sampling, layout, *-fast keys), api_bench.sh + batch_api.sh (HTTP check + sweep),
+                        perf_sweep.sh + jobs/perf_sweep.pbs / perf_chain.pbs + sweeps/*.txt (engine-variant tuning), jobs/batch.pbs, submit_when_free.sh
   llamacpp/             build.sh (SYCL build), oneshot.sh (single-stream / batched-bench), serve_bench.sh (llama-server + load test)
-  serve/                lb.py (round-robin LB), bench_client.py, client_example.py, uan_tunnel.sh, download_tiktoken_cache.sh
-  tools/                hf_download.sh (resumable), plot_gptoss_serving.py, plot_then_vs_now.py
-<model>/                gpt-oss-120b  laguna-s-2.1  nemotron-3-ultra  nemotron-4-340b  inkling  beam-1.0  muse-spark-open
+  serve/                lb.py (round-robin LB, keep-alive safe), bench_client.py, perf_bench.py (TTFT / prefill / decode / ITL / spec accept), chat_check.py,
+                        client_example.py, uan_tunnel.sh, download_tiktoken_cache.sh
+  tools/                hf_download.sh (resumable), download_us_models.sh + download_drafters.sh (download queues), plot_gptoss_serving.py, plot_then_vs_now.py
+<model>/                gpt-oss-120b  laguna-s-2.1  nemotron-3-super  nemotron-3-ultra  nemotron-3-5-super-vl  nemotron-3-5-bolt-74b  nemotron-4-340b  inkling  beam-1.0  muse-spark-open
+                        (other models are served from models.sh keys and documented in docs/)
   README.md             what runs, measured numbers, caveats
   vllm/RUN_*.md         step-by-step run notes where a model needed debugging (laguna-s-2.1: RUN_LAGUNA.md, ROOT_CAUSE_triton_shadowing.md)
   download*.sh          checkpoint download (login node)
   llamacpp/*.pbs        llama.cpp recipes + MEASUREMENTS.md (imported campaign notes)
   vllm/*.pbs            vLLM recipes
-  training/             LoRA smoke tests from July 2026 (reference only; env no longer exists)
-docs/                   ENGINES.md (versions, switches, hardware), plans, RESULTS_RAW.md (raw session log)
+  training/             LoRA smoke tests (reference only; env no longer exists)
+docs/                   RESULTS.md (all measured results), MODELS.md (model catalog), ENGINES.md (versions, switches, hardware),
+                        build plans (BUILD_VLLM_XPU_PLAN.md, MINIMAL_COMPILE_PLAN.md, MIXED_WORKLOAD_PLAN.md)
 data/   (gitignored)    store/ weights  models/<model>/<variant> links  llamacpp/ builds  overlay/  -- relocate with DATA=
 logs/   (gitignored)
 ```
 
 ## Data and engines (not in git)
-Weights (about 4.5 TB here), the two llama.cpp builds and the vLLM overlays live under `$DATA` (default `./data`; point it at project storage with `DATA=` in `common/env.local.sh`). Recipes only ever refer to `$MODELS/<model>/<variant>`, so relocating data means re-linking, not editing scripts.
+Weights (about 6.2 TB here), the two llama.cpp builds and the vLLM overlays live under `$DATA` (default `./data`; point it at project storage with `DATA=` in `common/env.local.sh`). Recipes only ever refer to `$MODELS/<model>/<variant>`, so relocating data means re-linking, not editing scripts.
 
 Rebuild what is not in git:
 - **vLLM**: nothing to build; it comes from the Aurora module. For the add-ons: `common/vllm/setup_overlay.sh py` (login node) and `qsub -v REPO=$PWD common/vllm/setup_overlay.pbs` (compiles the kernel on a compute node).
@@ -93,11 +114,18 @@ Rebuild what is not in git:
 ## Troubleshooting
 - **vLLM fails with `0 active drivers`, `Cannot find a working triton installation`, or `No module named 'triton.backends.intel'`.** `module load frameworks/2026.1.0` sets `PYTHONUSERBASE=~/.local/aurora/frameworks/2026.1.0`. A pip-installed `triton` (or `torchcodec`) there shadows the framework's `triton_xpu` and has no Intel backend. `common/env.sh` `vllm_env` now sets `PYTHONNOUSERSITE=1` and unsets `PYTHONUSERBASE`, so every recipe that sources it is protected. Custom launchers must do the same. Check with `PYTHONNOUSERSITE=1 python -c "import triton; print(triton.__version__, triton.__file__)"` on a compute node (expect 3.7.2 under `/opt/aurora/`). Do not work around it with `PYTHONPATH`, `sitecustomize.py`, or a dummy `vllm` package. Details: [`laguna-s-2.1/vllm/ROOT_CAUSE_triton_shadowing.md`](laguna-s-2.1/vllm/ROOT_CAUSE_triton_shadowing.md).
 - **`libpti_view.so.0: cannot open shared object file`.** The frameworks module was not loaded; call `vllm_env` (or `module load frameworks/2026.1.0`) before starting `vllm`.
+- **Several engines on one node die with `can't start new thread` or Rust `global thread pool has not been initialized`.** The PBS job cgroup allows 8192 tasks and PBS sets `OMP_NUM_THREADS=208`. Export `OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 RAYON_NUM_THREADS=8` (done in `api_bench.sh` and `perf_sweep.sh`).
+- **A set of DFlash engines never becomes healthy.** Start them 45 s apart (`STAGGER=45`).
+- **`ValueError ... KV cache is needed, which is larger than the available KV cache memory`.** Raise `KVGIB` or lower `--max-model-len`; speculative decoding needs about 1 GiB more.
+- **`Unsupported TopK value`.** The stock `_moe_C` has no top-k 22 or 9: use `OVERLAY_KERNELS=1` (22) or `=9` (9 and 22), never name a shell variable `OVERLAY`.
+- **`qsub: would exceed queue generic's per-user limit`.** The queued-job limit is per user across queues; `common/vllm/submit_when_free.sh` retries until a slot opens.
 - **Eager runs must pass `--enforce-eager`** (`serve_conc.py --eager`, or `EAGER_FLAG=--enforce-eager` for `serve_api.sh`); otherwise vLLM uses the inductor/compile path.
 
 ## Known limits
-- Only gpt-oss-120b reaches thousands of tok/s. The others are single-node, memory-bound or CPU-bound; numbers are in each README.
-- llama.cpp results come from builds made before `frameworks/2026.1.0`; they were rerun unchanged and match the earlier campaign.
+- Throughput is not limited to gpt-oss: node aggregates of 3k to 21k tok/s are reached by gpt-oss-20b, Laguna XS, Nemotron-3-Nano, Lightning, Granite, Trinity-Mini and Gemma 26B-A4B (data-parallel TP1/TP2 engines). The 100B+ models on TP8 (Nemotron-3-Super / Super VL / Ultra, Trinity-Large, Laguna S) stay between 115 and 2,400 tok/s.
+- Speculative drafters trade aggregate throughput for per-request speed (except the Nemotron MTP head); DFlash and DSpark drafters for Gemma 4 31B do not work on this stack; the Gemma 31B + MTP engine is unstable above 16 concurrent requests per engine.
+- Nemotron-3-Ultra with graph and the MTP head is unmeasured: a first attempt at 16k batch / 16 sequences failed with `UR_RESULT_ERROR_OUT_OF_RESOURCES`; use 4096 / 8 (`common/vllm/sweeps/ultra_graph.txt`).
+- llama.cpp results come from SYCL builds that predate `frameworks/2026.1.0` and were rerun unchanged.
 - Each configuration was measured once (no error bars).
 - Beam, Muse Spark and Inkling cannot be served by vLLM here; upstream vLLM/llama.cpp `main` have newer support not present in the installed module.
 - Nemotron-4-340B BF16 (~1 TB) does not fit one Aurora node's 768 GB HBM; downloading it would not enable vLLM without multi-node, which is not set up. Only FP8 (garbage output) and GGUF (llama.cpp only) were tested locally.

@@ -1,0 +1,1 @@
+graph_mtp_b4k | 0 | 8 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --trust-remote-code --max-num-seqs 8 --max-num-batched-tokens 4096 --reasoning-parser nemotron_v3 --speculative-config {"method":"nemotron_h_mtp","num_speculative_tokens":3}

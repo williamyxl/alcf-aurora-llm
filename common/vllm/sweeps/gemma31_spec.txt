@@ -1,0 +1,7 @@
+# Gemma 4 31B (63 GB BF16) TP2, XPU graph unless noted. Speculative decoding drafters; judge with --natural (natural text, accept rate).
+base_eager    | 0  | 2 |                              | --enforce-eager --max-num-seqs 32 --max-num-batched-tokens 16384
+base_graph    | 2  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1  | --max-num-seqs 32 --max-num-batched-tokens 16384
+mtp_assist_n3 | 4  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1  | --max-num-seqs 32 --max-num-batched-tokens 16384 --speculative-config {"method":"mtp","model":"/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/data/models/drafters/gemma-4-31b-assistant","num_speculative_tokens":3}
+eagle3_n3     | 6  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1  | --max-num-seqs 32 --max-num-batched-tokens 16384 --speculative-config {"method":"eagle3","model":"/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/data/models/drafters/gemma-4-31b-eagle3","num_speculative_tokens":3}
+dflash_n7     | 8  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1  | --max-num-seqs 32 --max-num-batched-tokens 16384 --speculative-config {"method":"dflash","model":"/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/data/models/drafters/gemma-4-31b-dflash","num_speculative_tokens":7}
+ngram_n4      | 10 | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1  | --max-num-seqs 32 --max-num-batched-tokens 16384 --speculative-config {"method":"ngram","num_speculative_tokens":4,"prompt_lookup_max":4}

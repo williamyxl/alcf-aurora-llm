@@ -1,0 +1,5 @@
+# Laguna XS 2.1 TP2 + graph + 16k batched tokens. Speculative: official DFlash drafter (registered in vLLM 0.26.1 as DFlashLagunaForCausalLM), n-gram.
+graph_base    | 0  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1  | --max-num-seqs 64 --max-num-batched-tokens 16384 --reasoning-parser poolside_v1
+dflash_n4     | 2  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1  | --max-num-seqs 64 --max-num-batched-tokens 16384 --reasoning-parser poolside_v1 --speculative-config {"method":"dflash","model":"/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/data/models/drafters/laguna-xs-2.1-dflash","num_speculative_tokens":4}
+dflash_n8     | 4  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1  | --max-num-seqs 64 --max-num-batched-tokens 16384 --reasoning-parser poolside_v1 --speculative-config {"method":"dflash","model":"/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/data/models/drafters/laguna-xs-2.1-dflash","num_speculative_tokens":8}
+ngram_n3      | 6  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1  | --max-num-seqs 64 --max-num-batched-tokens 16384 --reasoning-parser poolside_v1 --speculative-config {"method":"ngram","num_speculative_tokens":3,"prompt_lookup_max":4}

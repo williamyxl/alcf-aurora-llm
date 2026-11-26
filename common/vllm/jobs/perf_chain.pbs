@@ -1,0 +1,17 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -q capacity
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -j oe
+# Several TP8 variants back to back in ONE capacity job (the weights stay in the page cache, so later loads are fast).
+# qsub -N ch-x -l walltime=03:00:00 -v REPO=$PWD,KEY=<models.sh key>,VLIST=common/vllm/sweeps/a.txt+common/vllm/sweeps/b.txt,KVGIB_OVERRIDE=4,TAGP=sw_x[,BENCH_ARGS=--natural+--quick] common/vllm/jobs/perf_chain.pbs
+cd "${REPO:?}"; source common/env.sh; source common/vllm/models.sh
+cfg "${KEY:?}" || exit 2
+[ "$OVERLAY_KERNELS" != 0 ] && export OVERLAY_KERNELS
+export MODEL SERVED KVGIB="${KVGIB_OVERRIDE:-$KVGIB}" MEMUTIL BENCH_ARGS="${BENCH_ARGS//+/ }" LOAD_TIMEOUT=${LOAD_TIMEOUT:-3300} MML=${MML:-32768}
+i=0; for v in $(echo "$VLIST" | tr '+' ' '); do
+  i=$((i+1)); export VARIANTS="$REPO/${v#$REPO/}" TAG="${TAGP:-sw_chain}_$i"
+  echo "=== chain $i: $v $(date -Is)"; common/vllm/perf_sweep.sh; pkill -u "$USER" -f "vllm serve" 2>/dev/null; sleep 30
+done

@@ -1,0 +1,6 @@
+# Nemotron-3-Nano 30B-A3B (hybrid Mamba2 + MoE, top-6), TP2: is the XPU graph usable on a hybrid model, and does a larger batch help prefill?
+eager_base    | 0  | 2 |                              | --trust-remote-code --enforce-eager --max-num-seqs 64 --reasoning-parser nemotron_v3
+eager_b16k    | 2  | 2 |                              | --trust-remote-code --enforce-eager --max-num-seqs 64 --max-num-batched-tokens 16384 --reasoning-parser nemotron_v3
+graph_b16k    | 4  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1  | --trust-remote-code --max-num-seqs 64 --max-num-batched-tokens 16384 --reasoning-parser nemotron_v3
+graph_tp1     | 6  | 1 | VLLM_XPU_ENABLE_XPU_GRAPH=1  | --trust-remote-code --max-num-seqs 64 --max-num-batched-tokens 16384 --reasoning-parser nemotron_v3
+eager_tp1     | 7  | 1 |                              | --trust-remote-code --enforce-eager --max-num-seqs 64 --max-num-batched-tokens 16384 --reasoning-parser nemotron_v3

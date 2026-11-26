@@ -57,7 +57,7 @@ def one_request(url, model, prompt, max_tokens):
         choices = obj.get("choices") or []
         if choices:
             delta = choices[0].get("delta") or {}
-            if ("content" in delta and delta["content"]) or ("reasoning_content" in delta and delta.get("reasoning_content")):
+            if delta.get("content") or delta.get("reasoning_content") or delta.get("reasoning"):
                 if ttft is None:
                     ttft = time.perf_counter() - t0
                 n_chunks += 1

@@ -1,0 +1,7 @@
+# Same eager config on different tile pairs: socket 0 = tiles 0-5, socket 1 = tiles 6-11 (flat mode). Isolates placement from flags.
+eager_t0  | 0  | 2 |  | --enforce-eager --max-num-seqs 64
+eager_t4  | 4  | 2 |  | --enforce-eager --max-num-seqs 64
+eager_t6  | 6  | 2 |  | --enforce-eager --max-num-seqs 64
+eager_t8  | 8  | 2 |  | --enforce-eager --max-num-seqs 64
+graph_t2  | 2  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --max-num-seqs 64
+graph_t10 | 10 | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --max-num-seqs 64
