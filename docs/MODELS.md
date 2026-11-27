@@ -33,7 +33,7 @@ Size is the checkpoint on disk. Serve key = key in `common/vllm/models.sh`; `*-f
 | Nemotron-3-Super 120B-A12B | NVIDIA | hybrid, 512 experts top-22 | 247 GB | `nemotron-3-super` | 1 x TP8 | needs `OVERLAY_KERNELS=1`; built-in MTP head usable as a drafter; folder `nemotron-3-super/` |
 | Nemotron-3.5 Super VL 120B-A12B | NVIDIA | hybrid + vision/audio, top-22 | 249 GB | `nemotron-3.5-super-vl` | 1 x TP8 | architecture override and `OVERLAY_KERNELS=1`; text use; folder `nemotron-3-5-super-vl/` |
 | Nemotron-3.5-Bolt-74B-A9B | NVIDIA | pruned hybrid, top-k 9, 240-496 experts per layer | 150 GB | `nemotron-3-5-bolt-74b` | 3 x TP4 | needs `OVERLAY_KERNELS=9`; folder `nemotron-3-5-bolt-74b/` |
-| Nemotron-3-Ultra 550B-A55B INT4 | NVIDIA | hybrid, 512 experts top-22 | 273 GB | `nemotron-3-ultra-int4` | 1 x TP8 | `OVERLAY_KERNELS=1`; also llama.cpp UD-IQ2_M; folder `nemotron-3-ultra/` |
+| Nemotron-3-Ultra 550B-A55B INT4 | NVIDIA | hybrid, 512 experts top-22 | 273 GB | `nemotron-3-ultra-int4` | 1 x TP8 | `OVERLAY_KERNELS=1`; graph and MTP head work with `--max-num-batched-tokens 4096 --max-num-seqs 8`; also llama.cpp UD-IQ2_M; folder `nemotron-3-ultra/` |
 | Nemotron-4-340B | NVIDIA | dense | 196 GB GGUF | folder `nemotron-4-340b/` | llama.cpp only | vLLM FP8 output is garbage |
 | Inkling | Thinking Machines | ~975B MoE | 250 GB GGUF | folder `inkling/` | llama.cpp only | |
 

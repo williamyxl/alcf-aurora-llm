@@ -32,6 +32,8 @@ Modes: **eager** = `--enforce-eager`; **graph** = XPU graph; **16k** = `--max-nu
 | Nemotron-3.5 Super VL 120B-A12B | vLLM 1 x TP8 | eager | 9.4 | - | 285 | 32 |
 | Nemotron-3.5-Bolt-74B-A9B | vLLM 3 x TP4 (top-k 9 kernel) | eager | 8.2 | - | 809 | 32 per engine |
 | Nemotron-3-Ultra 550B INT4 | vLLM 1 x TP8 | eager | 7.8 | - | 115 | 16 |
+| Nemotron-3-Ultra 550B INT4 | vLLM 1 x TP8 | graph, 4k batch, 8 seqs | 20.4 | 1,445 | 106 | 16 |
+| Nemotron-3-Ultra 550B INT4 | vLLM 1 x TP8 | graph + built-in MTP head | 48.2 (natural text) | 1,464 | 184 | 16 |
 | Nemotron-3-Ultra 550B UD-IQ2_M | llama.cpp 3 x 4 tiles | - | - | - | 15.7 | 8 per instance |
 | Nemotron-3-Ultra 550B UD-IQ2_M | llama.cpp 1 tile, experts on CPU | - | 7.1 | - | - | - |
 | Gemma 4 26B-A4B | vLLM 6 x TP2 | eager | 13.8 | - | 3,563 | 64 per engine |
@@ -53,7 +55,7 @@ Modes: **eager** = `--enforce-eager`; **graph** = XPU graph; **16k** = `--max-nu
 What moves the numbers (all measured, details in [`docs/RESULTS.md`](docs/RESULTS.md) section 5 and [`docs/ENGINES.md`](docs/ENGINES.md)):
 - **XPU graph** (`VLLM_XPU_ENABLE_XPU_GRAPH=1`, no `--enforce-eager`): decode 2.2x to 3.1x on MoE and hybrid models, 1.2x on the dense Gemma 31B.
 - **`--max-num-batched-tokens 16384`**: up to 2x prefill on long prompts.
-- **Drafters** (Gemma MTP assistant, Laguna DFlash, gpt-oss EAGLE3, Nemotron-3-Super's built-in MTP head): 1.15x to 3.3x single-stream decode; they cost aggregate throughput except the Nemotron head.
+- **Drafters** (Gemma MTP assistant, Laguna DFlash, gpt-oss EAGLE3, the built-in MTP head of Nemotron-3-Super and Ultra): 1.15x to 3.3x single-stream decode; they cost aggregate throughput except the Nemotron head.
 - **More, smaller engines**: 6 x TP2 beats 3 x TP4 by 73% on gpt-oss-120b; for dense models TP4 doubles prefill instead.
 - **Rebuilt `_moe_C` kernels** let vLLM run Nemotron-3-Ultra, Super and Super VL (top-k 22) and Bolt-74B (top-k 9).
 - **Always use the model's reasoning parser** (`nemotron_v3`, `gemma4`, `poolside_v1`, ...); without it the reasoning lands in the answer text.
@@ -124,7 +126,7 @@ Rebuild what is not in git:
 ## Known limits
 - Throughput is not limited to gpt-oss: node aggregates of 3k to 21k tok/s are reached by gpt-oss-20b, Laguna XS, Nemotron-3-Nano, Lightning, Granite, Trinity-Mini and Gemma 26B-A4B (data-parallel TP1/TP2 engines). The 100B+ models on TP8 (Nemotron-3-Super / Super VL / Ultra, Trinity-Large, Laguna S) stay between 115 and 2,400 tok/s.
 - Speculative drafters trade aggregate throughput for per-request speed (except the Nemotron MTP head); DFlash and DSpark drafters for Gemma 4 31B do not work on this stack; the Gemma 31B + MTP engine is unstable above 16 concurrent requests per engine.
-- Nemotron-3-Ultra with graph and the MTP head is unmeasured: a first attempt at 16k batch / 16 sequences failed with `UR_RESULT_ERROR_OUT_OF_RESOURCES`; use 4096 / 8 (`common/vllm/sweeps/ultra_graph.txt`).
+- Nemotron-3-Ultra needs `--max-num-batched-tokens 4096 --max-num-seqs 8` with the graph: 16384 / 16 fails in the Mamba2 warmup with `UR_RESULT_ERROR_OUT_OF_RESOURCES`.
 - llama.cpp results come from SYCL builds that predate `frameworks/2026.1.0` and were rerun unchanged.
 - Each configuration was measured once (no error bars).
 - Beam, Muse Spark and Inkling cannot be served by vLLM here; upstream vLLM/llama.cpp `main` have newer support not present in the installed module.

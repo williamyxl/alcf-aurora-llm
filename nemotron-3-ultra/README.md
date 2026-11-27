@@ -17,8 +17,16 @@ Pitfall: never name a shell variable `OVERLAY` (it is the overlay directory in `
 
 Limits found: the offline recipe uses `--max-num-seqs 16 --max-model-len 2048`; a larger batch ran out of XPU resources (`UR_RESULT_ERROR_OUT_OF_RESOURCES`) on one node. HTTP serving works with `--max-num-seqs 8 --max-model-len 32768` and a 4 GiB KV cache per tile. Weight loading takes 28 to 52 minutes for 273 GB, so use a `capacity` job. Eager only so far; the top-k 22 path is verified, not tuned.
 
-## Graph and MTP head (not measured on Ultra)
-On Nemotron-3-Super the XPU graph gave 2.2x decode and the built-in MTP head another 2.2x (`nemotron-3-super/`). For Ultra the sweep files are `common/vllm/sweeps/ultra_graph.txt` and `ultra_mtp.txt` (run with `common/vllm/jobs/perf_chain.pbs`, `KEY=nemotron-3-ultra-int4`). A first attempt with `--max-num-batched-tokens 16384 --max-num-seqs 16` died in the Mamba2 SSD Triton warmup with `UR_RESULT_ERROR_OUT_OF_RESOURCES`; the sweep files now use `--max-num-batched-tokens 4096 --max-num-seqs 8`. Treat any speed-up as unverified for Ultra.
+## Graph and MTP head
+XPU graph with `--max-num-batched-tokens 4096 --max-num-seqs 8` (ctx 16384, 4 GiB KV per tile, `OVERLAY_KERNELS=1`) and the checkpoint's built-in MTP head (`--speculative-config '{"method":"nemotron_h_mtp","num_speculative_tokens":3}'`). With 16384 batched tokens and 16 sequences the Mamba2 SSD warmup fails with `UR_RESULT_ERROR_OUT_OF_RESOURCES`, so keep the smaller limits. Sweep files: `common/vllm/sweeps/ultra_graph.txt`, `ultra_mtp.txt`; run with `common/vllm/jobs/perf_chain.pbs` (`KEY=nemotron-3-ultra-int4`).
+
+| Configuration | Decode (tok/s) | ITL (ms) | TTFT 128 / 4k tokens (ms) | Prefill 4k (tok/s) | Out tok/s c=1 / c=16 |
+|---|---:|---:|---|---:|---|
+| eager (vLLM offline recipe) | 7.8 | - | 185 | 194 | - / 115 (16-way) |
+| graph | 20.3 (natural text) | 48.6 | 200 / 1,445 | 2,833 | 19 / 106 |
+| graph + MTP head x3 | **48.2** (natural text; accept 76%, mean accepted length 3.29) | 64.7 | 244 / 1,464 | 2,772 | 46 / 184 |
+
+The graph gives 2.6x decode and the MTP head another 2.4x (6.2x over eager); the MTP head also raises the c=16 throughput from 106 to 184 tok/s. Engines were ready after 613 to 663 s. Full tables: [`docs/RESULTS.md`](../docs/RESULTS.md) section 4.10.
 
 ## Setup
 ```

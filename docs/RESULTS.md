@@ -29,6 +29,7 @@ Single-engine measurements with `perf_bench.py` unless a column says otherwise. 
 | Gemma 4 31B (dense) | TP2 / TP4 | 13.8 | graph + MTP drafter x5 (TP2); TP4 graph for prefill | 55.3 | 3,334 (TP2) / 1,700 (TP4 graph, 23.9 tok/s) | 1,215 (TP2) / 2,362 (TP4) |
 | Laguna S 2.1 BF16 | TP8 | 14.3 | graph + 16k batch + DFlash x8 (graph + 16k alone: 35.7) | 75.5 | 354 (graph + 16k: 323) | 11,521 (graph + 16k: 12,748) |
 | Nemotron-3-Super 120B-A12B | TP8 | 12.7 | graph + 16k batch + built-in MTP x3 (graph + 16k alone: 28.4) | 61.7 | 557 (graph + 16k: 508) | 7,422 (graph + 16k: 7,970) |
+| Nemotron-3-Ultra 550B INT4 | TP8 | 7.8 | graph + 4k batch + built-in MTP x3 (graph alone: 20.3) | 48.2 | 1,464 (graph: 1,445) | 2,772 (graph: 2,833) |
 | Gemma 4 26B-A4B | TP2 | 13.8 (HTTP) | graph + 16k batch (HTTP, node test) | 39.4 (HTTP) | - | - |
 
 Eager decode for Laguna S 2.1 is the offline-engine figure in section 6; for Gemma 26B-A4B only HTTP node figures exist (section 3).
@@ -153,16 +154,23 @@ Same flags on pairs of tiles of both sockets (socket 0 = tiles 0-5, socket 1 = t
 | graph, 16384 batched tokens | 105 | 323 | 12,748 | 17,980 | 35.7 | 27.1 | 33 / 412 | 52 | - |
 | graph + DFlash (Poolside S drafter), 8 tokens | 94 | 354 | 11,521 | 15,938 | 75.5 | 37.0 | 50 / 272 | 113 | 24% / 2.96 |
 
+### 4.10 Nemotron-3-Ultra 550B INT4 (w4a16, 273 GB), TP8, top-k 22 kernel
+`--max-num-batched-tokens 4096 --max-num-seqs 8`, ctx 16384, 4 GiB KV per tile. A first attempt with 16384 batched tokens and 16 sequences died in the Mamba2 SSD Triton warmup with `UR_RESULT_ERROR_OUT_OF_RESOURCES`; this model needs the smaller limits. Engine ready after 663 s (graph) and 613 s (MTP head). The eager figure is the 7.8 tok/s of section 6.
+| Variant | TTFT 128 tok (ms) | TTFT 4k (ms) | Prefill 4k (tok/s) | 16 x 4k burst prefill (tok/s) | Decode, natural text where measured (tok/s) | ITL (ms) | Out tok/s c=1 / c=16 | Repeat-prompt TTFT 4k (ms) | Accept rate / mean accepted length |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| graph, 4096 batched tokens, 8 sequences | 200 | 1,445 | 2,833 | 3,035 | 20.3 | 48.6 | 19 / 106 | 1,370 | - |
+| graph + built-in MTP head, 3 tokens | 244 | 1,464 | 2,772 | 3,002 | 48.2 | 64.7 | 46 / 184 | 1,427 | 76% / 3.29 |
+
 ## 5. What each knob does (from the tables above)
 
 | Knob | Measured effect | Use it when |
 |---|---|---|
-| XPU graph (`VLLM_XPU_ENABLE_XPU_GRAPH=1`, no `--enforce-eager`) | Decode: Laguna XS 17.4 to 45.2 tok/s (2.6x), Nemotron-3-Nano 18.8 to 58.1 (3.1x), Laguna S 14.3 to 36.8 (2.6x), Nemotron-3-Super 12.7 to 28.4 (2.2x), gpt-oss-20b 61.8 to 97.8 (1.6x), gpt-oss-120b 26.3 to 60.0 (2.3x), Gemma 31B only 13.8 to 16.7 (1.2x). Prefill unchanged | Always for MoE and hybrid models; for dense models decode is bandwidth-bound and gains little. It does not fit the 96-layer Nemotron-4-340B (30-minute initialisation timeout) |
+| XPU graph (`VLLM_XPU_ENABLE_XPU_GRAPH=1`, no `--enforce-eager`) | Decode: Laguna XS 17.4 to 45.2 tok/s (2.6x), Nemotron-3-Nano 18.8 to 58.1 (3.1x), Laguna S 14.3 to 36.8 (2.6x), Nemotron-3-Super 12.7 to 28.4 (2.2x), Nemotron-3-Ultra 7.8 to 20.3 (2.6x), gpt-oss-20b 61.8 to 97.8 (1.6x), gpt-oss-120b 26.3 to 60.0 (2.3x), Gemma 31B only 13.8 to 16.7 (1.2x). Prefill unchanged | Always for MoE and hybrid models; for dense models decode is bandwidth-bound and gains little. It does not fit the 96-layer Nemotron-4-340B (30-minute initialisation timeout) |
 | `--max-num-batched-tokens 16384` (default 8192) | Laguna XS 16k-token TTFT 1,344 to 908 ms, prefill 12,171 to 18,182 tok/s (+49%), burst +64%; Nemotron-3-Nano 4k prefill 6,081 to 12,307 tok/s (2.0x, TTFT 680 to 336 ms); gpt-oss-20b no change (a 4k prompt fits one chunk) | Whenever prompts exceed about 4k tokens. 4096 gives an intermediate gain, never better than 16384 |
 | TP2 to TP4 | MoE (Laguna XS, graph): prefill +9%, burst +13%, decode +4%, c=16 +13% for twice the tiles. Dense Gemma 31B: prefill 1,344 to 2,362 tok/s (1.8x), 4k TTFT 3,047 to 1,700 ms, decode 16.7 to 23.9 tok/s | Dense models where TTFT matters; for MoE use two TP2 engines instead |
 | MTP assistant drafter (Gemma 4) | Natural-text decode 16.7 to 38.9 / 46.0 / 55.3 tok/s at 2 / 3 / 5 draft tokens (2.3x / 2.8x / 3.3x), accept rate 83% / 75% / 62%; TTFT of the 8 chat prompts 84 ms (graph alone) to 187 / 209 / 245 ms at 2 / 3 / 5 draft tokens | Dense models on latency-first engines |
 | DFlash drafter (Laguna) | Natural-text decode XS 44.2 to 102.0 / 116.2 tok/s (4 / 8 tokens), S 35.7 to 75.5 tok/s; engine throughput at 16 concurrent drops 26% (XS), 34% (S) | MoE engines serving few concurrent users |
-| Built-in MTP head (Nemotron-3-Super) | 28.4 to 61.7 tok/s (2.2x over graph, 4.9x over eager), accept 67%; c=16 throughput 296 to 282; 4k-prompt TTFT 508 to 557 ms | Always for Super; Ultra has the same head (not measured) |
+| Built-in MTP head (Nemotron-3-Super, Ultra) | Super 28.4 to 61.7 tok/s (2.2x over graph, 4.9x over eager), accept 67%, c=16 throughput 296 to 282; Ultra 20.3 to 48.2 tok/s (2.4x over graph, 6.2x over eager), accept 76%, c=16 throughput 106 to 184; 4k-prompt TTFT Super 508 to 557 ms, Ultra 1,445 to 1,464 ms | Always for Super and Ultra |
 | EAGLE3 drafter | Gemma 31B 16.7 to 39.0 tok/s; gpt-oss-20b 97.8 to 112.9 (+15%) with c=16 throughput 699 to 456 | Optional |
 | n-gram speculation | Natural text: slower than no drafter (Laguna XS 29.7 vs 44.2, Gemma 31B 13.6 vs 16.7); the large figures on random prompts come from the model repeating itself | Do not use |
 | Tile placement | Spread between tile pairs 2% (graph) to 8% (eager) | Not a lever |
@@ -192,6 +200,8 @@ These runs used the offline engine or `llama-server`, not the HTTP clients of se
 | Laguna S 2.1 BF16 | vLLM 0.26.1, 1 x TP8 | graph | 36.6 to 37.0 | 1,069 | 58 | 2,342 to 2,423 tok/s, 18.3 to 18.9 req/s (128-way) |
 | Laguna S 2.1 FP8 | vLLM 0.26.1, 1 x TP8 | eager | 2.84 | - | - | 129.5 tok/s |
 | Nemotron-3-Ultra 550B INT4 w4a16 | vLLM 0.26.1, 1 x TP8, top-k 22 kernel | eager | 7.8 | 194 | 185 | 115 tok/s (16-way, `--max-num-seqs 16`, ctx 2048) |
+| Nemotron-3-Ultra 550B INT4 w4a16 | vLLM 0.26.1, 1 x TP8, top-k 22 kernel | graph, 4096 batch, 8 seqs | 20.4 | 2,833 | 200 (128 tok) | 106 tok/s at c=16 |
+| Nemotron-3-Ultra 550B INT4 w4a16 | vLLM 0.26.1, 1 x TP8, top-k 22 kernel | graph + built-in MTP head x3 | 53.9 (natural text 48.2) | 2,772 | 244 (128 tok) | 184 tok/s at c=16 |
 | Nemotron-3-Ultra UD-IQ2_M | llama.cpp, 1 tile, experts on CPU | - | 7.1 | 11.9 | 2,670 | 6.2 / 6.9 / 7.4 tok/s at c = 1 / 8 / 16 |
 | Nemotron-3-Ultra UD-IQ2_M | llama.cpp, 3 x 4 tiles | - | - | - | - | 12.9 / 13.9 / 15.7 tok/s at c = 1 / 4 / 8 per instance (0.102 / 0.128 / 0.132 req/s) |
 | Nemotron-4-340B i1-Q4_K_M | llama.cpp, 1 server on 6 tiles | - | 2.3 to 2.4 | 11.0 | 2,375 to 2,390 | 2.3 tok/s at c = 1..8 (requests serialise) |
@@ -213,7 +223,6 @@ Support matrix for the installed vLLM (0.26.1) by checkpoint: gpt-oss-120b MXFP4
 | Nemotron-4-340B BF16 | not tested | about 1 TB, does not fit one node |
 | Nemotron-4-340B FP8 | runs, output invalid | FP8 MoE kernels return wrong text on this GPU |
 | DFlash / DSpark drafters for Gemma 4 31B | do not work | see section 5 |
-| Nemotron-3-Ultra with graph and MTP | not measured | the first attempt with 16384 batched tokens and 16 sequences died in the Mamba2 SSD Triton warmup with `UR_RESULT_ERROR_OUT_OF_RESOURCES`; use `--max-num-batched-tokens 4096 --max-num-seqs 8`; the rerun is queued (`common/vllm/sweeps/ultra_graph.txt`, `ultra_mtp.txt`) |
 
 ## 8. Failures that have a fix, in one place
 
@@ -224,7 +233,7 @@ Support matrix for the installed vLLM (0.26.1) by checkpoint: gpt-oss-120b MXFP4
 | `can't start new thread`, Rust `global thread pool has not been initialized`, with several engines | job cgroup limit of 8192 tasks and `OMP_NUM_THREADS=208` | thread caps of 8 (section 5) |
 | `RuntimeError: Unsupported TopK value` | stock `_moe_C` has no top-k 22 or 9 | `OVERLAY_KERNELS=1` (22) or `=9` (9 and 22); do not name a shell variable `OVERLAY` |
 | `ValueError: ... KV cache is needed, which is larger than the available KV cache memory` | too little KV memory for the context | raise `KVGIB` or lower `--max-model-len`; a drafter needs about 1 GiB more |
-| `UR_RESULT_ERROR_OUT_OF_RESOURCES` in a Mamba hybrid warmup | large batch or sequence count | `--max-num-batched-tokens 4096 --max-num-seqs 8` on Nemotron-3-Ultra |
+| `UR_RESULT_ERROR_OUT_OF_RESOURCES` in a Mamba hybrid warmup | large batch or sequence count | `--max-num-batched-tokens 4096 --max-num-seqs 8` on Nemotron-3-Ultra (16384 / 16 fails) |
 | Answers contain the reasoning text | no reasoning parser | pass the model's parser (`nemotron_v3`, `gemma4`, `poolside_v1`, `deepseek_r1`, ...) |
 | A load balancer in front of the engines hangs keep-alive clients | `common/serve/lb.py` kept backend sockets open | fixed: it now sends `Connection: close` in both directions |
 | `qsub: would exceed queue generic's per-user limit` | per-user limit on queued jobs across queues | `common/vllm/submit_when_free.sh` retries |
