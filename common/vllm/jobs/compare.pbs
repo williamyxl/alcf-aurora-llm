@@ -1,0 +1,24 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -q debug
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -l walltime=00:59:00
+#PBS -j oe
+# Matched technique comparison: several engine configurations run back to back in ONE job, each through common/vllm/route_bench.sh with
+# the same session workload and (SAME_PROMPTS=1) the same prompt text. CASES is a ';'-separated list of cases, each  tag|layout|extra engine args|policies
+#   layout uses '+' (4+4+2+2), policies use '+' and '/' like route.pbs.   e.g.
+#   qsub -N cmp-x -v REPO=$PWD,KEY=nemotron-3-nano,SESSIONS=72,TURNS=4,CTX=3000,CASES='base||(none)|rr;pc||--enable-prefix-caching|rr+sticky' common/vllm/jobs/compare.pbs
+cd "${REPO:?}"; source common/env.sh
+IFS=';' read -ra CASE <<< "${CASES:?}"
+n=0
+for c in "${CASE[@]}"; do
+  n=$((n+1)); IFS='|' read -r ctag clayout cextra cpol <<< "$c"
+  [ "$cextra" = "(none)" ] && cextra=""
+  export TAG="${TAGP:-cmp}_${ctag}" SAME_PROMPTS=1
+  export LAYOUT="$(echo "$clayout" | tr '+' ' ')"; [ -z "$clayout" ] && unset LAYOUT
+  export EXTRA_ENGINE="$cextra" POLICIES="$(echo "$cpol" | tr '+' ' ' | tr '/' ',')"
+  echo "##### case $n: tag=$TAG layout=[${LAYOUT:-default}] extra=[$EXTRA_ENGINE] policies=[$POLICIES] $(date -Is)"
+  common/vllm/route_bench.sh; pkill -u "$USER" -f "vllm serve" 2>/dev/null; sleep 40
+done

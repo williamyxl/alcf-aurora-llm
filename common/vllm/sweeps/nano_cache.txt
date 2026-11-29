@@ -1,0 +1,6 @@
+# Nemotron-3-Nano (hybrid Mamba2 + MoE), TP2, graph + 16k batch. Question: can the hybrid model get prefix-cache hits, and does CPU KV offload help
+# when more sessions are live than the GPU KV cache holds? (prefix caching is OFF by default for NemotronH on this stack: enable_prefix_caching=False)
+nocache      | 0  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --trust-remote-code --max-num-seqs 32 --max-num-batched-tokens 16384 --reasoning-parser nemotron_v3
+pc_default   | 2  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --trust-remote-code --max-num-seqs 32 --max-num-batched-tokens 16384 --reasoning-parser nemotron_v3 --enable-prefix-caching
+pc_align     | 4  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --trust-remote-code --max-num-seqs 32 --max-num-batched-tokens 16384 --reasoning-parser nemotron_v3 --enable-prefix-caching --mamba-cache-mode align
+pc_offload   | 6  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --trust-remote-code --max-num-seqs 32 --max-num-batched-tokens 16384 --reasoning-parser nemotron_v3 --enable-prefix-caching --kv-offloading-size 64

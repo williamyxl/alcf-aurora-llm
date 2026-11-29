@@ -52,12 +52,16 @@ Modes: **eager** = `--enforce-eager`; **graph** = XPU graph; **16k** = `--max-nu
 | Nemotron-4-340B FP8 | vLLM 1 x TP8 | eager | output is garbage, not usable | | | |
 | Beam 1.0 501B, Muse Spark Open 816B | not servable here | | | | | |
 
+Multi-turn and mixed-length sessions (TTFT, routing, prefix cache, KV offload) are in `docs/RESULTS.md` section 4.11.
+
 What moves the numbers (all measured, details in [`docs/RESULTS.md`](docs/RESULTS.md) section 5 and [`docs/ENGINES.md`](docs/ENGINES.md)):
 - **XPU graph** (`VLLM_XPU_ENABLE_XPU_GRAPH=1`, no `--enforce-eager`): decode 2.2x to 3.1x on MoE and hybrid models, 1.2x on the dense Gemma 31B.
 - **`--max-num-batched-tokens 16384`**: up to 2x prefill on long prompts.
 - **Drafters** (Gemma MTP assistant, Laguna DFlash, gpt-oss EAGLE3, the built-in MTP head of Nemotron-3-Super and Ultra): 1.15x to 3.3x single-stream decode; they cost aggregate throughput except the Nemotron head.
 - **More, smaller engines**: 6 x TP2 beats 3 x TP4 by 73% on gpt-oss-120b; for dense models TP4 doubles prefill instead.
 - **Rebuilt `_moe_C` kernels** let vLLM run Nemotron-3-Ultra, Super and Super VL (top-k 22) and Bolt-74B (top-k 9).
+- **Route by session and prompt length** (`common/serve/lb.py`): matched comparisons (each run twice) show prefix-sticky routing halves later-turn median TTFT on Laguna XS (342 to 167 ms), and length-aware pools plus sticky routing on dense Gemma 31B finish a mixed-length workload 2.2x faster (76 to 34 s) with short-prompt p95 TTFT 22 s to 0.85 s (`docs/RESULTS.md` 4.11).
+- **Enable prefix caching explicitly on hybrid Mamba models** (`--enable-prefix-caching`): Nemotron-3-Nano later-turn TTFT 4.66 s to 1.60 s and 2.0x throughput; `--kv-offloading-size` only helps when live sessions exceed the GPU KV cache (7.7 to 4.0 s then, no gain otherwise).
 - **Always use the model's reasoning parser** (`nemotron_v3`, `gemma4`, `poolside_v1`, ...); without it the reasoning lands in the answer text.
 - **Avoid FP8 on PVC**: slower (Laguna S, about 5x) or wrong (Nemotron-4).
 
@@ -85,9 +89,11 @@ common/
   vllm/                 run_bench.sh (single+concurrency), run_dp.sh (data parallel), serve_api.sh (OpenAI endpoint + LB),
                         serve_conc.py, bench_single.py, bench_conc.py, setup_overlay.sh (transformers 5.23 + top-k kernels), kernels/topk22.patch, topk9_22.patch,
                         models.sh (per-model serve settings: parsers, sampling, layout, *-fast keys), api_bench.sh + batch_api.sh (HTTP check + sweep),
-                        perf_sweep.sh + jobs/perf_sweep.pbs / perf_chain.pbs + sweeps/*.txt (engine-variant tuning), jobs/batch.pbs, submit_when_free.sh
+                        perf_sweep.sh + jobs/perf_sweep.pbs / perf_chain.pbs + sweeps/*.txt (engine-variant tuning), route_bench.sh + jobs/route.pbs (routing policies),
+                        jobs/pd_probe.pbs (KV connector probe), jobs/batch.pbs, submit_when_free.sh
   llamacpp/             build.sh (SYCL build), oneshot.sh (single-stream / batched-bench), serve_bench.sh (llama-server + load test)
-  serve/                lb.py (round-robin LB, keep-alive safe), bench_client.py, perf_bench.py (TTFT / prefill / decode / ITL / spec accept), chat_check.py,
+  serve/                lb.py (LB with round-robin, prefix-sticky and length-aware policies, keep-alive safe), bench_client.py, perf_bench.py (TTFT / prefill / decode / ITL / spec accept),
+                        session_bench.py (multi-turn / mixed-length sessions), chat_check.py,
                         client_example.py, uan_tunnel.sh, download_tiktoken_cache.sh
   tools/                hf_download.sh (resumable), download_us_models.sh + download_drafters.sh (download queues), plot_gptoss_serving.py, plot_then_vs_now.py
 <model>/                gpt-oss-120b  laguna-s-2.1  nemotron-3-super  nemotron-3-ultra  nemotron-3-5-super-vl  nemotron-3-5-bolt-74b  nemotron-4-340b  inkling  beam-1.0  muse-spark-open
@@ -117,6 +123,8 @@ Rebuild what is not in git:
 - **vLLM fails with `0 active drivers`, `Cannot find a working triton installation`, or `No module named 'triton.backends.intel'`.** `module load frameworks/2026.1.0` sets `PYTHONUSERBASE=~/.local/aurora/frameworks/2026.1.0`. A pip-installed `triton` (or `torchcodec`) there shadows the framework's `triton_xpu` and has no Intel backend. `common/env.sh` `vllm_env` now sets `PYTHONNOUSERSITE=1` and unsets `PYTHONUSERBASE`, so every recipe that sources it is protected. Custom launchers must do the same. Check with `PYTHONNOUSERSITE=1 python -c "import triton; print(triton.__version__, triton.__file__)"` on a compute node (expect 3.7.2 under `/opt/aurora/`). Do not work around it with `PYTHONPATH`, `sitecustomize.py`, or a dummy `vllm` package. Details: [`laguna-s-2.1/vllm/ROOT_CAUSE_triton_shadowing.md`](laguna-s-2.1/vllm/ROOT_CAUSE_triton_shadowing.md).
 - **`libpti_view.so.0: cannot open shared object file`.** The frameworks module was not loaded; call `vllm_env` (or `module load frameworks/2026.1.0`) before starting `vllm`.
 - **Several engines on one node die with `can't start new thread` or Rust `global thread pool has not been initialized`.** The PBS job cgroup allows 8192 tasks and PBS sets `OMP_NUM_THREADS=208`. Export `OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 RAYON_NUM_THREADS=8` (done in `api_bench.sh` and `perf_sweep.sh`).
+- **`POST /reset_prefix_cache` returns 404.** Start the engine with `VLLM_SERVER_DEV_MODE=1`.
+- **Prefill/decode disaggregation is not available here:** the NIXL connector is not installed and the CPU-offload connector assumes CUDA (`docs/RESULTS.md` 4.12).
 - **A set of DFlash engines never becomes healthy.** Start them 45 s apart (`STAGGER=45`).
 - **`ValueError ... KV cache is needed, which is larger than the available KV cache memory`.** Raise `KVGIB` or lower `--max-model-len`; speculative decoding needs about 1 GiB more.
 - **`Unsupported TopK value`.** The stock `_moe_C` has no top-k 22 or 9: use `OVERLAY_KERNELS=1` (22) or `=9` (9 and 22), never name a shell variable `OVERLAY`.

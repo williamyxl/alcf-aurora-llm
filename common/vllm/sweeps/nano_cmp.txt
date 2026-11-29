@@ -1,0 +1,6 @@
+# Nemotron-3-Nano, TP2, graph + 16k batch, same GPU KV size (4 GiB per tile) for all variants; session workload identical across variants (same seed).
+# nocache is the default recipe; pc turns prefix caching on; the three-engine routing test is done separately with route_bench.sh.
+base         | 0  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --trust-remote-code --max-num-seqs 32 --max-num-batched-tokens 16384 --reasoning-parser nemotron_v3
+pc           | 2  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --trust-remote-code --max-num-seqs 32 --max-num-batched-tokens 16384 --reasoning-parser nemotron_v3 --enable-prefix-caching
+pc_offload   | 4  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --trust-remote-code --max-num-seqs 32 --max-num-batched-tokens 16384 --reasoning-parser nemotron_v3 --enable-prefix-caching --kv-offloading-size 128
+base_again   | 6  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --trust-remote-code --max-num-seqs 32 --max-num-batched-tokens 16384 --reasoning-parser nemotron_v3

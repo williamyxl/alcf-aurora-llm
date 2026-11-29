@@ -28,7 +28,7 @@ Size is the checkpoint on disk. Serve key = key in `common/vllm/models.sh`; `*-f
 | Laguna M.1 | Poolside | 225B-A23B MoE, top-16 | 452 GB BF16 | - | - | downloaded; BF16 leaves about 7 GB per tile at TP8, so it needs an INT4 quantisation first |
 | Trinity-Mini | Arcee | 26B MoE, 128 experts top-8 | 52 GB | `trinity-mini` | 6 x TP2 | |
 | Trinity-Large-Thinking W4A16 | Arcee | 398B-A13B MoE | 213 GB | `trinity-large-w4a16` | 1 x TP8 | tool parser must be `qwen3_coder` |
-| Nemotron-3-Nano 30B-A3B | NVIDIA | hybrid Mamba2 + MoE, top-6 | 63 GB | `nemotron-3-nano` | 6 x TP2 | |
+| Nemotron-3-Nano 30B-A3B | NVIDIA | hybrid Mamba2 + MoE, top-6 | 63 GB | `nemotron-3-nano` | 6 x TP2 | prefix caching is off by default: pass `--enable-prefix-caching` (64% hit rate on multi-turn sessions); `--kv-offloading-size` works |
 | Nemotron-3.5-Lightning 30B-A3B | NVIDIA | hybrid, top-6 | 66 GB | `nemotron-3.5-lightning` | 6 x TP2 | |
 | Nemotron-3-Super 120B-A12B | NVIDIA | hybrid, 512 experts top-22 | 247 GB | `nemotron-3-super` | 1 x TP8 | needs `OVERLAY_KERNELS=1`; built-in MTP head usable as a drafter; folder `nemotron-3-super/` |
 | Nemotron-3.5 Super VL 120B-A12B | NVIDIA | hybrid + vision/audio, top-22 | 249 GB | `nemotron-3.5-super-vl` | 1 x TP8 | architecture override and `OVERLAY_KERNELS=1`; text use; folder `nemotron-3-5-super-vl/` |

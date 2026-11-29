@@ -22,7 +22,8 @@ Selected by `FW=` in `common/env.sh`; recipes call `vllm_env`.
 5. **Per-process thread caps** (`OMP_NUM_THREADS=8`, `MKL_NUM_THREADS=8`, `RAYON_NUM_THREADS=8`) whenever several engines share a node: the job cgroup allows 8192 tasks and PBS sets `OMP_NUM_THREADS=208`.
 6. **Engine start stagger:** 45 s between DFlash engines, 15 s otherwise.
 7. `OVERLAY_KERNELS=1` (top-k 22) or `=9` (top-k 9 and 22) for the Nemotron models that need them.
-8. Tools: `common/serve/perf_bench.py`, `common/vllm/perf_sweep.sh`, `common/vllm/jobs/perf_sweep.pbs` and `perf_chain.pbs`, variant files in `common/vllm/sweeps/`.
+8. **Multi-turn traffic:** use `common/serve/lb.py --policy sticky` (or `length` with `--sticky-in-pool` for mixed prompt lengths) in front of several engines; enable `--enable-prefix-caching` on hybrid Mamba models and add `--kv-offloading-size` when sessions exceed the GPU KV cache. `/reset_prefix_cache` needs `VLLM_SERVER_DEV_MODE=1`. Cross-engine KV transfer (NIXL, `SimpleCPUOffloadConnector`) is unavailable on this stack.
+9. Tools: `common/serve/perf_bench.py`, `common/serve/session_bench.py`, `common/vllm/route_bench.sh`, `common/vllm/perf_sweep.sh`, `jobs/perf_sweep.pbs` and `perf_chain.pbs`, variant files in `common/vllm/sweeps/`.
 
 ### Add-ons on top of the read-only module (`common/vllm/setup_overlay.sh`)
 These live in `data/overlay/` and are switched on per run, so the module itself is never modified.

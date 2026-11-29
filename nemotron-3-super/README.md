@@ -31,3 +31,6 @@ HTTP checks (eager): chat answer in `content` with reasoning in `reasoning_conte
 | graph + 16k batch + MTP head x3 | **61.7** (accept 67%, mean accepted length 3.02) | 45.3 | 122 / 557 | 7,422 | 10,526 | 55 / 282 |
 
 Per-request speed barely drops up to 32 concurrent requests in the eager run, so aggregate scales almost linearly (10.1 / 59.8 / 240.6 tok/s at c = 1 / 8 / 32). The graph gives 2.2x decode; the built-in MTP head adds another 2.2x with no loss of throughput at c=16 (296 vs 282) because the head is a single extra layer. For comparison Nemotron-3-Ultra INT4 (55B active) does 7.8 tok/s single and 115 tok/s at 16-way in eager mode.
+
+## Multi-turn traffic
+Prefix caching is off by default for the Nemotron hybrid models on this stack. Add `--enable-prefix-caching` for multi-turn or shared-prompt traffic: on Nemotron-3-Nano it cut later-turn TTFT from 4,660 to 1,604 ms and doubled throughput (63.8% hit rate; `docs/RESULTS.md` section 4.11). The same flag is expected to work on Super (same architecture) but has not been measured on it. With several engines, route conversations with `common/serve/lb.py --policy sticky`.

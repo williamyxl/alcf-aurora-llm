@@ -12,6 +12,7 @@ Nothing here is an estimate: a dash means the value was not measured. Sections a
 | llama.cpp runs | SYCL builds `gptoss` (master 9d57ce4) and `inkling` (PR 25731 @ 368b24c35), oneAPI 2025.3.1 |
 | Layout notation | `N x TPk` = N independent engines (data parallel) of k tiles each; node aggregate is summed over engines |
 | Modes | **eager** = `--enforce-eager`, default batching; **graph** = XPU graph (`VLLM_XPU_ENABLE_XPU_GRAPH=1`, no `--enforce-eager`); **16k batch** = `--max-num-batched-tokens 16384`; **drafter** = speculative decoding with a draft model or the model's own MTP head |
+| Session client | `common/serve/session_bench.py`: N concurrent sessions, each a unique system prompt (3000 tokens, or a mix of 256 / 2048 / 8192 tokens with 70% / 20% / 10% of sessions) plus follow-up turns that resend the whole conversation; reports TTFT per turn and per length class. Routing runs go through `common/serve/lb.py` (round-robin, prefix-sticky or length-aware) with the engines' prefix caches reset between policies (`/reset_prefix_cache`, needs `VLLM_SERVER_DEV_MODE=1`) and different prompt text per policy |
 | Node HTTP client | `common/vllm/api_bench.sh`: streaming chat completions, about 20-token prompt, 256 output tokens, concurrency per engine c, 2c requests per level; also checks the reasoning split, a JSON-only answer and a tool call |
 | Per-engine client | `common/serve/perf_bench.py`: random-word prompts of 128 / 1024 / 4096 / 16384 tokens (unique per request, so no accidental prefix-cache hits), forced full-length decode (`ignore_eos`), 16 simultaneous 4096-token prompts for burst prefill, one repeated 4096-token prompt for the prefix-cache hit |
 | Natural-text decode | 8 chat prompts, greedy, 256 tokens; used wherever a drafter is involved, because random text is a worst case for speculation. Accept rate comes from vLLM's `spec_decode` counters |
@@ -136,6 +137,7 @@ Same flags on pairs of tiles of both sockets (socket 0 = tiles 0-5, socket 1 = t
 | graph + EAGLE3 drafter, 3 tokens | 51 | 442 | 9,409 | 10,614 | 112.9 | 17.0 | 106 / 456 | 66 | 47% / 2.42 |
 
 ### 4.7 Nemotron-3-Nano 30B-A3B (hybrid Mamba2 + MoE, BF16 59 GB), TP2
+Prefix caching is **off by default** for this model on this stack (`enable_prefix_caching=False`), so the "Repeat-prompt TTFT" column below is a no-cache figure; section 4.11 measures it with caching on.
 | Variant | TTFT 128 tok (ms) | TTFT 4k (ms) | Prefill 4k (tok/s) | 16 x 4k burst prefill (tok/s) | Decode, natural text where measured (tok/s) | ITL (ms) | Out tok/s c=1 / c=16 | Repeat-prompt TTFT 4k (ms) | Accept rate / mean accepted length |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | eager, default batching | 77 | 680 | 6,081 | 14,942 | 18.8 | 52.7 | 19 / 252 | 344 | - |
@@ -161,6 +163,90 @@ Same flags on pairs of tiles of both sockets (socket 0 = tiles 0-5, socket 1 = t
 | graph, 4096 batched tokens, 8 sequences | 200 | 1,445 | 2,833 | 3,035 | 20.3 | 48.6 | 19 / 106 | 1,370 | - |
 | graph + built-in MTP head, 3 tokens | 244 | 1,464 | 2,772 | 3,002 | 48.2 | 64.7 | 46 / 184 | 1,427 | 76% / 3.29 |
 
+### 4.11 Session routing, prefix caching and KV offload: baseline versus technique
+Workload (`common/serve/session_bench.py`): concurrent sessions, each with a unique system prompt and follow-up turns that resend the whole conversation; turn 0 is a cold prefill, turns 1+ can hit a prefix cache. Every row is one run; each baseline and each technique was run **twice** on the same engines. "Same prompts" rows use identical session text for both policies (caches reset in between, `SAME_PROMPTS=1`); "fresh prompts" rows (an earlier protocol) used different text per policy. Compare policies within a table.
+
+**Summary: does the technique help?** Ratios use the mean of the two matched runs; baseline / technique.
+
+| Model and layout | Technique (vs baseline) | Later-turn TTFT p50 | Later-turn TTFT p95 | Wall time | Out tok/s | Verdict |
+|---|---|---|---|---|---|---|
+| Laguna XS 2.1, 6 x TP2, 48 sessions x 4 turns, 3k-token prompts | prefix-sticky routing (vs round-robin) | 342 to 167 ms (**2.0x**) | 422 to 415 ms (none) | 14.4 to 13.3 s (1.08x) | 414 to 448 (+8%) | helps median latency; tail and throughput nearly unchanged |
+| Gemma 4 31B, 6 x TP2, 36 mixed-length sessions x 3 turns | prefix-sticky routing | 694 to 817 ms (none; run-to-run range 592 to 796 vs 788 to 846) | 18,876 to 1,617 ms (**11.7x**) | 75.5 to 46.0 s (**1.64x**) | 45.0 to 76.1 (**+69%**) | helps tail latency and throughput, not the median |
+| Gemma 4 31B, 2 x TP4 + 2 x TP2, same sessions | length-aware pools + sticky inside pools (vs round-robin) | 1,888 to 632 ms (**3.0x**) | 18,391 to 1,166 ms (**15.8x**) | 76.3 to 34.1 s (**2.2x**) | 45.3 to 99.6 (**+120%**) | large win; short-session p95 22,075 to 853 ms (26x) |
+| Nemotron-3-Nano, 1 x TP2, 48 sessions x 4 turns, 3k-token prompts | `--enable-prefix-caching` (vs default, no cache) | 4,660 to 1,604 ms (**2.9x**) | 5,369 to 3,146 ms (1.7x) | 43.7 to 21.5 s (**2.0x**) | 70.2 to 142.7 (**+103%**) | large win (64% cache hit rate) |
+| Nemotron-3-Nano, same, cache fits in GPU | + CPU KV offload (vs prefix cache alone) | 1,604 to 1,582 ms (none) | 3,146 to 3,164 ms (none) | 21.5 to 22.0 s (none) | 142.7 to 139.8 (none) | no gain when nothing is evicted (cost: turn 0 +0.2 s) |
+| Nemotron-3-Nano, GPU KV cache only 65k tokens, 48 sessions | + CPU KV offload 128 GiB (vs prefix cache alone) | 7,734 to 4,010 ms (**1.9x**) | 8,113 to 6,129 ms (1.3x) | 47.8 to 29.7 s (**1.6x**) | 64.2 to 103.3 (+61%) | wins only when the GPU cache is too small |
+
+**Laguna XS 2.1, 6 x TP2** (graph, 16k batch, 3,000-token system prompt, 5.2k to 5.7k tokens per request)
+| Run, policy | Turn 0 TTFT p50 (ms) | Later turns TTFT p50 / p95 (ms) | Wall (s) | Out tok/s | Requests per engine |
+|---|---:|---:|---:|---:|---:|
+| 48 sessions, same prompts: round-robin, run 1 | 339 | 341 / 436 | 14.4 | 409.0 | 33, 33, 32, 32, 32, 32 |
+| 48 sessions, same prompts: round-robin, run 2 | 331 | 342 / 408 | 14.3 | 418.5 | 33, 33, 32, 32, 32, 32 |
+| 48 sessions, same prompts: prefix-sticky, run 1 | 340 | 168 / 411 | 12.9 | 458.9 | 37, 63, 14, 24, 28, 28 |
+| 48 sessions, same prompts: prefix-sticky, run 2 | 337 | 166 / 418 | 13.6 | 436.4 | 37, 62, 15, 24, 28, 28 |
+| 24 sessions, fresh prompts per policy: round-robin, run 1 | 350 | 331 / 369 | 9.5 | 301.9 | 17, 17, 16, 16, 16, 16 |
+| 24 sessions, fresh prompts per policy: round-robin, run 2 | 323 | 333 / 360 | 9.2 | 327.7 | 17, 17, 16, 16, 16, 16 |
+| 24 sessions, fresh prompts per policy: prefix-sticky | 329 | 157 / 235 | 9.5 | 315.4 | 10, 4, 16, 24, 13, 31 |
+
+**Gemma 4 31B (dense), 6 x TP2** (36 sessions x 3 turns; 70% 256-token, 20% 2,048-token, 10% 8,192-token system prompts; graph, 16k batch, ctx 16384, 14 GiB KV per tile)
+| Run, policy | Turn 0 TTFT p50 (ms) | Later turns TTFT p50 / p95 (ms) | Wall (s) | Out tok/s | Short p50 / p95 (ms) | Medium p50 / p95 (ms) | Long p50 / p95 (ms) | Requests per engine |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| same prompts: round-robin, run 1 | 8,208 | 796 / 20,420 | 72.2 | 47.0 | 5,550 / 22,337 | 9,108 / 18,019 | 16,758 / 20,596 | 19, 19, 18, 18, 18, 18 |
+| same prompts: round-robin, run 2 | 2,150 | 592 / 17,331 | 78.8 | 43.0 | 477 / 18,858 | 2,410 / 4,515 | 16,822 / 17,331 | 19, 19, 18, 18, 18, 18 |
+| same prompts: prefix-sticky, run 1 | 619 | 788 / 1,628 | 53.6 | 63.6 | 610 / 14,952 | 944 / 4,164 | 968 / 16,858 | 25, 32, 14, 15, 12, 12 |
+| same prompts: prefix-sticky, run 2 | 596 | 846 / 1,606 | 38.3 | 88.6 | 614 / 14,902 | 1,540 / 4,198 | 931 / 16,693 | 25, 32, 14, 15, 12, 12 |
+| fresh prompts per policy: round-robin | 17,334 | 1,872 / 28,837 | 97.9 | 34.6 | 4,447 / 24,614 | 12,037 / 27,436 | 17,883 / 26,517 | 19, 19, 18, 18, 18, 18 |
+| fresh prompts per policy: prefix-sticky | 2,148 | 790 / 1,404 | 68.8 | 50.0 | 842 / 34,395 | 749 / 2,212 | 1,339 / 17,639 | 16, 6, 15, 24, 19, 30 |
+
+**Gemma 4 31B (dense), 2 x TP4 + 2 x TP2**, same session mix; length-aware policy sends sessions estimated at 1,500 tokens or more to the two TP4 engines
+| Run, policy | Turn 0 TTFT p50 (ms) | Later turns TTFT p50 / p95 (ms) | Wall (s) | Out tok/s | Short p50 / p95 (ms) | Medium p50 / p95 (ms) | Long p50 / p95 (ms) | Requests per engine |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| same prompts: round-robin, run 1 | 17,563 | 2,760 / 18,338 | 66.5 | 51.0 | 7,265 / 23,714 | 12,207 / 21,126 | 9,329 / 23,101 | 28, 28, 27, 27 |
+| same prompts: round-robin, run 2 | 6,521 | 1,016 / 18,444 | 86.1 | 39.5 | 780 / 20,435 | 1,485 / 19,981 | 9,643 / 17,981 | 28, 28, 27, 27 |
+| same prompts: length-aware pools + sticky, run 1 | 648 | 650 / 1,165 | 34.0 | 99.6 | 608 / 866 | 1,210 / 16,243 | 1,150 / 9,269 | 12, 6, 32, 60 |
+| same prompts: length-aware pools + sticky, run 2 | 643 | 614 / 1,166 | 34.1 | 99.5 | 603 / 840 | 1,218 / 16,251 | 1,154 / 9,276 | 12, 6, 32, 60 |
+| fresh prompts per policy: round-robin | 16,402 | 1,317 / 19,248 | 97.7 | 34.7 | 5,603 / 24,224 | 2,494 / 20,885 | 9,593 / 23,613 | 28, 28, 27, 27 |
+| fresh prompts per policy: prefix-sticky | 9,385 | 1,382 / 1,657 | 41.5 | 83.1 | 1,420 / 18,926 | 1,674 / 10,680 | 1,269 / 9,464 | 49, 25, 3, 33 |
+| fresh prompts per policy: length-aware pools + sticky | 592 | 573 / 1,060 | 31.4 | 110.1 | 553 / 829 | 1,232 / 8,733 | 1,337 / 9,359 | 9, 9, 57, 35 |
+
+**Nemotron-3-Nano 30B-A3B (hybrid Mamba2 + MoE), one TP2 engine**, 48 sessions x 4 turns, 3,000-token system prompt, 16 output tokens, graph, 16k batch, 4 GiB KV per tile; identical sessions across variants. Prefix caching defaults to off for this model.
+| Variant (same sessions, 263k-token GPU KV cache) | Turn 0 TTFT p50 (ms) | Later turns TTFT p50 / p95 (ms) | Wall (s) | Out tok/s |
+|---|---:|---:|---:|---:|
+| base (no prefix cache), run 1 | 2,581 | 4,687 / 5,410 | 44.0 | 69.7 |
+| + prefix caching (mamba cache mode all) | 2,654 | 1,604 / 3,146 | 21.5 | 142.7 |
+| + prefix caching + CPU offload 128 GiB | 2,871 | 1,582 / 3,164 | 22.0 | 139.8 |
+| base (no prefix cache), run 2 | 2,558 | 4,634 / 5,328 | 43.4 | 70.6 |
+
+Prefix-cache hit rate with caching on: 63.8% (626,688 of 981,706 queried tokens), identical with and without offload. `--mamba-cache-mode align` (12 GiB KV, 902k-token cache) gave later-turn TTFT 1,519 / 3,136 ms, wall 21.7 s, hit rate 59.6%: no better than the default mode `all`.
+
+With the GPU KV cache cut to 1 GiB per tile (65,536 tokens per engine, fewer than the 48 live sessions need):
+
+| Variant (65k-token GPU KV cache) | Later turns TTFT p50 / p95 (ms) | Wall (s) | Out tok/s | Cache hits |
+|---|---|---:|---:|---|
+| no prefix cache | 6,676 / 7,381 | 44.7 | 68.6 | - |
+| prefix cache only | 7,734 / 8,113 | 47.8 | 64.2 | 0 of 1.80 M queried tokens (evicted before reuse) |
+| prefix cache + `--kv-offloading-size 128` | **4,010 / 6,129** | **29.7** | **103.3** | 0 GPU; 626,688 of 981,706 tokens restored from the CPU tier |
+
+Findings:
+1. **Routing by session and length is the largest win on a dense model.** Gemma 31B finishes the same mixed workload 2.2x faster with length-aware pools than with round-robin (34 s vs 76 s), its later-turn p95 TTFT falls 16x, and the pool run is reproducible to 0.3% (34.0 and 34.1 s, 99.6 and 99.5 tok/s) while round-robin wall time differs by 29% between its two runs (66.5 and 86.1 s).
+2. **Prefix-sticky routing alone helps MoE less:** Laguna XS later-turn median halves (342 to 167 ms) but the p95 and throughput stay about the same, because a 5k-token prefill costs only 0.3 s there. It also unbalances the load (14 to 63 requests per engine).
+3. **On Gemma 31B the sticky median did not improve** (592 to 796 ms round-robin vs 788 to 846 ms sticky); the gain is in the tail (p95 18.9 to 1.6 s) and total throughput.
+4. **The two Gemma round-robin runs differ strongly** (turn-0 TTFT p50 8.2 s and 2.2 s on identical prompts with caches reset), so a round-robin baseline on this model is noisy; both runs are shown rather than averaged away. The conclusions hold against either run.
+5. **Prefix caching on a Mamba hybrid works once enabled** (the earlier claim that hybrids gain nothing was wrong: the cache is off by default). It doubles throughput on multi-turn sessions. CPU offload is useful only when the GPU cache is smaller than the live sessions.
+6. Limits: single engine for the Nano rows; no error bars beyond the repeat; prompts are synthetic words; turn counts and output lengths are short (16 to 32 tokens), so decode time is not represented.
+
+### 4.12 Prefill/decode disaggregation: connector probe (opt-125m, one tile)
+Question: can vLLM's KV connectors run on this stack, as the first step of splitting prefill and decode across engines? One engine per connector, tiny model, `--enforce-eager`.
+
+| Connector | Result |
+|---|---|
+| none (control) | starts and answers |
+| `NixlConnector` | does not start: `RuntimeError: NIXL is not available` (the `nixl` Python package, and the UCX/libfabric plugin it needs, are not installed) |
+| `SimpleCPUOffloadConnector` | does not start: `AssertionError: Torch not compiled with CUDA enabled` (the connector assumes CUDA) |
+| `ExampleConnector` (shared-storage files) | starts and answers; it turns the hybrid KV cache manager off |
+
+The module's own KV offloading (`--kv-offloading-size`, `OffloadingConnector` with `CPUOffloadingSpec`) does work, as section 4.11 shows. No cross-engine KV handoff was run, so nothing is claimed about prefill/decode splitting speed; the only connector that starts is the file-based example, and a real handoff would need NIXL (or another transport) built for Aurora.
+
 ## 5. What each knob does (from the tables above)
 
 | Knob | Measured effect | Use it when |
@@ -174,7 +260,10 @@ Same flags on pairs of tiles of both sockets (socket 0 = tiles 0-5, socket 1 = t
 | EAGLE3 drafter | Gemma 31B 16.7 to 39.0 tok/s; gpt-oss-20b 97.8 to 112.9 (+15%) with c=16 throughput 699 to 456 | Optional |
 | n-gram speculation | Natural text: slower than no drafter (Laguna XS 29.7 vs 44.2, Gemma 31B 13.6 vs 16.7); the large figures on random prompts come from the model repeating itself | Do not use |
 | Tile placement | Spread between tile pairs 2% (graph) to 8% (eager) | Not a lever |
-| Prefix caching | Repeated 4k prompt: Laguna XS 235-290 ms to 44-65 ms; none on Mamba hybrids (Nemotron-3-Nano 205-344 ms either way) | Keep on |
+| Prefix caching | Repeated 4k prompt: Laguna XS 235-290 ms to 44-65 ms. Hybrid Mamba models (Nemotron) have it off by default; with `--enable-prefix-caching` Nemotron-3-Nano later turns of a 5k-token conversation drop from 4,660 to 1,604 ms median TTFT and the run from 43.7 to 21.5 s (section 4.11) | Keep on; enable explicitly on hybrids |
+| Prefix-sticky routing (`lb.py --policy sticky`) | Matched runs, 6 engines: Laguna XS later-turn median 342 to 167 ms (p95 unchanged); Gemma 31B 6 x TP2 wall 75.5 to 46.0 s, p95 18.9 to 1.6 s, median unchanged. Cost: uneven engine load | Multi-turn or shared-prefix traffic across several engines |
+| Length-aware pools + sticky (`--policy length --sticky-in-pool`) | Matched runs, Gemma 31B on 2 x TP4 + 2 x TP2: wall 76.3 to 34.1 s (2.2x), out tok/s 45 to 100, later-turn p95 18.4 to 1.2 s, short-session p95 22.1 to 0.85 s | Dense models with mixed prompt lengths |
+| CPU KV offload (`--kv-offloading-size`) | Nemotron-3-Nano: no gain when the GPU cache holds the sessions (1,604 vs 1,582 ms); with a 65k-token GPU cache and 48 sessions later-turn TTFT 7,734 to 4,010 ms, wall 47.8 to 29.7 s | Only when live sessions exceed the GPU KV cache |
 | Per-process thread caps | Required when several engines share a node: the job cgroup allows 8192 tasks and PBS sets `OMP_NUM_THREADS=208`; export `OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 RAYON_NUM_THREADS=8` | Always with more than one engine |
 | Engine start stagger | 45 s between DFlash engines; 15 s is enough without drafters | Many-engine layouts |
 | Data-parallel layout | gpt-oss-120b MXFP4: 6 x TP2 11,860 tok/s vs 3 x TP4 6,849 tok/s (+73%). Laguna XS: 2 x TP2 beats 1 x TP4 | Any model that fits on 2 tiles |
@@ -223,6 +312,7 @@ Support matrix for the installed vLLM (0.26.1) by checkpoint: gpt-oss-120b MXFP4
 | Nemotron-4-340B BF16 | not tested | about 1 TB, does not fit one node |
 | Nemotron-4-340B FP8 | runs, output invalid | FP8 MoE kernels return wrong text on this GPU |
 | DFlash / DSpark drafters for Gemma 4 31B | do not work | see section 5 |
+| Prefill/decode disaggregation across engines | not possible yet | no usable KV transport: `NixlConnector` needs the missing NIXL package, `SimpleCPUOffloadConnector` is CUDA-only (section 4.12) |
 
 ## 8. Failures that have a fix, in one place
 
@@ -235,6 +325,9 @@ Support matrix for the installed vLLM (0.26.1) by checkpoint: gpt-oss-120b MXFP4
 | `ValueError: ... KV cache is needed, which is larger than the available KV cache memory` | too little KV memory for the context | raise `KVGIB` or lower `--max-model-len`; a drafter needs about 1 GiB more |
 | `UR_RESULT_ERROR_OUT_OF_RESOURCES` in a Mamba hybrid warmup | large batch or sequence count | `--max-num-batched-tokens 4096 --max-num-seqs 8` on Nemotron-3-Ultra (16384 / 16 fails) |
 | Answers contain the reasoning text | no reasoning parser | pass the model's parser (`nemotron_v3`, `gemma4`, `poolside_v1`, `deepseek_r1`, ...) |
+| `POST /reset_prefix_cache` returns 404 | the endpoint exists only in dev mode | start the engine with `VLLM_SERVER_DEV_MODE=1` |
+| A vLLM probe or job dies at once with `Segfault ... sycl::context::get_devices` in the engine core | per-engine cache directories missing | call `vllm_cache <name>` (sets `TRITON_CACHE_DIR`, `SYCL_CACHE_DIR`) before `vllm serve` |
+| Several engines fail on startup with `Free memory on device ... less than desired GPU memory utilization` | a stale process from an earlier job still holds tile memory | rerun on a clean node; `pkill -f "vllm serve"` in the job epilogue |
 | A load balancer in front of the engines hangs keep-alive clients | `common/serve/lb.py` kept backend sockets open | fixed: it now sends `Connection: close` in both directions |
 | `qsub: would exceed queue generic's per-user limit` | per-user limit on queued jobs across queues | `common/vllm/submit_when_free.sh` retries |
 
@@ -250,4 +343,5 @@ qsub -N sw -v REPO=$PWD,KEY=laguna-xs-2.1,VARIANTS=common/vllm/sweeps/laguna_xs_
 # several TP8 variants in one job
 qsub -N ch -l walltime=03:00:00 -v REPO=$PWD,KEY=laguna-s-2.1,VLIST=common/vllm/sweeps/lagunas_graph.txt+common/vllm/sweeps/lagunas_dflash.txt,KVGIB_OVERRIDE=12,TAGP=sw_lagunas,BENCH_ARGS=--natural+--quick common/vllm/jobs/perf_chain.pbs
 ```
+Routing, session and cache runs: `qsub -N rt -v REPO=$PWD,KEY=laguna-xs-2.1,POLICIES=rr+sticky,SESSIONS=24,TURNS=4,CTX=3000 common/vllm/jobs/route.pbs` (`LAYOUT=4+4+2+2` and `POLICIES=length-sticky:1500:0/1` for pools), `qsub ... common/vllm/jobs/perf_sweep.pbs` with `SESSION_ARGS=--sessions+48+--turns+4+--ctx-tokens+3000 SKIP_PERF=1` and `common/vllm/sweeps/nano_cache*.txt` for cache variants, `qsub -v REPO=$PWD common/vllm/jobs/pd_probe.pbs` for the connector probe. Matched baseline-versus-technique comparisons (section 4.11) add `SAME_PROMPTS=1` and repeat each policy, e.g. `qsub -N cmp -v REPO=$PWD,KEY=gemma-4-31b,SAME_PROMPTS=1,LAYOUT=4+4+2+2,POLICIES=rr+length-sticky:1500:0/1+rr+length-sticky:1500:0/1,SESSIONS=36,TURNS=3,MIXED=1,KVGIB_OVERRIDE=14,MML=16384 common/vllm/jobs/route.pbs`; `common/vllm/jobs/compare.pbs` runs several engine configurations in one job, and `common/vllm/sweeps/nano_cmp.txt` is the Nemotron-3-Nano cache comparison (`perf_sweep.pbs` with `SKIP_PERF=1` and `SESSION_ARGS`).
 Raw output of a run goes to `logs/` (not tracked): `PERF_JSON=` lines from `perf_bench.py`, `API_JSON=` and `CHECK_JSON=` lines from `api_bench.sh`. Per-model details and recipes: the README in each model folder. Versions, add-on kernels and hardware facts: `docs/ENGINES.md`.

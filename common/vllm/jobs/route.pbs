@@ -1,0 +1,14 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -q debug
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -l walltime=00:59:00
+#PBS -j oe
+# qsub -N rt-x -v REPO=$PWD,KEY=laguna-xs-2.1,POLICIES=rr+sticky[,NREP=6,SESSIONS=24,TURNS=4,CTX=3000,MIXED=1,LAYOUT=4+4+2+2,TAG=route_x,KVGIB_OVERRIDE=10] common/vllm/jobs/route.pbs
+# ('+' separates policies and layout entries; policies with a colon, such as length:2048:0+1, use '/' for the index list: length:2048:0,1 -> length:2048:0/1)
+cd "${REPO:?}"; source common/env.sh
+export POLICIES="$(echo "${POLICIES:-rr+sticky}" | tr '+' ' ' | tr '/' ',')"
+[ -n "${LAYOUT:-}" ] && export LAYOUT="$(echo "$LAYOUT" | tr '+' ' ')"
+common/vllm/route_bench.sh

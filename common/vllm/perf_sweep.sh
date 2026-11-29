@@ -4,6 +4,7 @@
 # so numbers do not interfere except for shared host CPU / Lustre). Kills everything on exit.
 #
 #   MODEL=<dir> SERVED=<name> VARIANTS=<file> [MML=32768 KVGIB=12 MEMUTIL=0.9 BASE_EXTRA='...' BENCH_ARGS='--quick' LOAD_TIMEOUT=2400] common/vllm/perf_sweep.sh
+# SESSION_ARGS='--sessions 16 --turns 4 --ctx-tokens 3000' also runs common/serve/session_bench.py per variant (prefix-cache reuse across turns); SKIP_PERF=1 skips perf_bench.
 # VARIANTS file, one variant per line, '|' separated:   name | first_tile | n_tiles(TP) | ENV assignments (space separated) | extra vllm args
 #   e.g.  graph_b16k | 2 | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --max-num-batched-tokens 16384
 # "eager" is the baseline: add --enforce-eager in the args column yourself; variants without it run with compile + XPU graph only if
@@ -14,7 +15,7 @@ REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"; source "$RE
 MML=${MML:-32768}; KVGIB=${KVGIB:-12}; MEMUTIL=${MEMUTIL:-0.9}; LOAD_TIMEOUT=${LOAD_TIMEOUT:-2400}; TAG=${TAG:-sweep_$SERVED}; BASE_PORT=${BASE_PORT:-8301}
 OUT="$LOGS/$TAG.out"; : > "$OUT"
 vllm_env; vllm_overlays
-export OMP_NUM_THREADS=${ENGINE_THREADS:-8} MKL_NUM_THREADS=${ENGINE_THREADS:-8} RAYON_NUM_THREADS=${ENGINE_THREADS:-8} TOKENIZERS_PARALLELISM=false
+export VLLM_SERVER_DEV_MODE=${VLLM_SERVER_DEV_MODE:-0} OMP_NUM_THREADS=${ENGINE_THREADS:-8} MKL_NUM_THREADS=${ENGINE_THREADS:-8} RAYON_NUM_THREADS=${ENGINE_THREADS:-8} TOKENIZERS_PARALLELISM=false
 export TIKTOKEN_RS_CACHE_DIR=${TIKTOKEN_RS_CACHE_DIR:-$DATA/tiktoken/.tiktoken_cache}
 require_file "$MODEL/config.json" model
 echo "$(date -Is) host=$(hostname) tag=$TAG model=$SERVED mml=$MML kv=${KVGIB}GiB" | tee -a "$OUT"
@@ -44,7 +45,11 @@ done
 export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
 for k in "${ok[@]}"; do
   echo "=== bench ${names[$k]} $(date -Is)" | tee -a "$OUT"
-  "$FWPY" "$REPO/common/serve/perf_bench.py" --url "http://127.0.0.1:${ports[$k]}" --model "$SERVED" --tag "${names[$k]}" ${BENCH_ARGS:-} 2>&1 | grep -E "^(PERF_JSON|SINGLE|CONC|NATURAL)" | tee -a "$OUT"
+  [ "${SKIP_PERF:-0}" = 1 ] || "$FWPY" "$REPO/common/serve/perf_bench.py" --url "http://127.0.0.1:${ports[$k]}" --model "$SERVED" --tag "${names[$k]}" ${BENCH_ARGS:-} 2>&1 | grep -E "^(PERF_JSON|SINGLE|CONC|NATURAL)" | tee -a "$OUT"
+  if [ -n "${SESSION_ARGS:-}" ]; then
+    "$FWPY" "$REPO/common/serve/session_bench.py" --url "http://127.0.0.1:${ports[$k]}" --model "$SERVED" --tag "${names[$k]}" $SESSION_ARGS 2>&1 | grep -E "^SESSION_JSON" | tee -a "$OUT"
+    curl -s "http://127.0.0.1:${ports[$k]}/metrics" | grep -E "^vllm:prefix_cache_(hits|queries)_total|^vllm:(cpu|external)_prefix_cache" | sed "s|^|METRIC ${names[$k]} |" | tee -a "$OUT"
+  fi
 done
 "$FWPY" - "$OUT" <<'PY' | tee -a "$OUT"
 import sys, json

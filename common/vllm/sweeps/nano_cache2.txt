@@ -1,0 +1,5 @@
+# Nemotron-3-Nano, GPU KV cache cut to 1 GiB per tile (about 65k tokens per engine) so 48 sessions of about 5k tokens do not fit: does CPU offload keep the hits?
+small_nocache | 0  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --trust-remote-code --max-num-seqs 32 --max-num-batched-tokens 16384 --reasoning-parser nemotron_v3 --kv-cache-memory-bytes 1073741824
+small_pc      | 2  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --trust-remote-code --max-num-seqs 32 --max-num-batched-tokens 16384 --reasoning-parser nemotron_v3 --enable-prefix-caching --kv-cache-memory-bytes 1073741824
+small_offload | 4  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --trust-remote-code --max-num-seqs 32 --max-num-batched-tokens 16384 --reasoning-parser nemotron_v3 --enable-prefix-caching --kv-cache-memory-bytes 1073741824 --kv-offloading-size 128
+big_align     | 6  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --trust-remote-code --max-num-seqs 32 --max-num-batched-tokens 16384 --reasoning-parser nemotron_v3 --enable-prefix-caching --mamba-cache-mode align

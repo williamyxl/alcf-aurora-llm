@@ -12,5 +12,5 @@ source common/env.sh; source common/vllm/models.sh
 cfg "${KEY:?pass KEY}" || exit 2
 [ "$OVERLAY_KERNELS" != 0 ] && export OVERLAY_KERNELS
 export MODEL SERVED KVGIB="${KVGIB_OVERRIDE:-$KVGIB}" MEMUTIL TAG="${TAG:-sw_$KEY}" BENCH_ARGS="${BENCH_ARGS//+/ }"
-export VARIANTS="$REPO/${VARIANTS#$REPO/}"
+export VARIANTS="$REPO/${VARIANTS#$REPO/}" SESSION_ARGS="${SESSION_ARGS//+/ }" SKIP_PERF
 common/vllm/perf_sweep.sh
