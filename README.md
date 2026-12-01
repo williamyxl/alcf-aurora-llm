@@ -109,7 +109,7 @@ common/
   download*.sh          checkpoint download (login node)
   llamacpp/*.pbs        llama.cpp recipes + MEASUREMENTS.md (imported campaign notes)
   vllm/*.pbs            vLLM recipes
-  training/             LoRA smoke tests (reference only; env no longer exists)
+  training/             LoRA smoke tests (reference only; env no longer exists; paths now derive from the repo or $WORKDIR)
 docs/                   RESULTS.md (all measured results), MODELS.md (model catalog), ENGINES.md (versions, switches, hardware),
                         build plans (BUILD_VLLM_XPU_PLAN.md, MINIMAL_COMPILE_PLAN.md, MIXED_WORKLOAD_PLAN.md)
 data/   (gitignored)    store/ weights  models/<model>/<variant> links  llamacpp/ builds  overlay/  -- relocate with DATA=
@@ -136,6 +136,9 @@ Rebuild what is not in git:
 - **`Unsupported TopK value`.** The stock `_moe_C` has no top-k 22 or 9: use `OVERLAY_KERNELS=1` (22) or `=9` (9 and 22), never name a shell variable `OVERLAY`.
 - **`qsub: would exceed queue generic's per-user limit`.** The queued-job limit is per user across queues; `common/vllm/submit_when_free.sh` retries until a slot opens.
 - **Eager runs must pass `--enforce-eager`** (`serve_conc.py --eager`, or `EAGER=1` for `serve_api.sh`; the old `EAGER_FLAG=--enforce-eager` still works); otherwise vLLM uses the inductor/compile path.
+
+## Contributing
+Run `common/tools/check.sh` before every commit (`--fast` skips the slow mock-server tests; about 15 s fast, 2 minutes full). It needs no GPU, queue or network and checks: shell and Python syntax, that every repo path named in a script exists and that no user path is hard-coded, that every `common/vllm/models.sh` key sets the fields the serving path needs and appears in `docs/MODELS.md`, that every PBS file has account, queue, walltime and select, the dry-run engine and serve tests (`common/vllm/tests/`), the mock load-balancer and session-client tests (`common/serve/tests/`), the repository guards (no reference to the separate accuracy-benchmark project in files, paths or commit messages) and hygiene (no core dumps or job outputs tracked, no file over 1.5 MB). Rules of the repository: one implementation per behaviour (engine start-up lives in `common/vllm/engines.sh`), a changed default needs a measurement behind it and an escape hatch, results go into `docs/RESULTS.md` by topic and model (not by date), and nothing is deleted from `data/` without the owner's approval.
 
 ## Known limits
 - Throughput is not limited to gpt-oss: node aggregates of 3k to 21k tok/s are reached by gpt-oss-20b, Laguna XS, Nemotron-3-Nano, Lightning, Granite, Trinity-Mini and Gemma 26B-A4B (data-parallel TP1/TP2 engines). The 100B+ models on TP8 (Nemotron-3-Super / Super VL / Ultra, Trinity-Large, Laguna S) stay between 115 and 2,400 tok/s.

@@ -2,21 +2,22 @@
 # Dry-run tests of common/vllm/serve_api.sh: which engine and load-balancer commands each configuration would start. Nothing is launched.
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 REPO=$PWD; fail=0
+FAKE=$(mktemp -d); echo "{}" > "$FAKE/config.json"; trap 'rm -rf "$FAKE"' EXIT
 chk() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: got [$2] want [$3]"; fail=1; fi; }
 run() { # env assignments as args; uses a stub that makes engines_start/wait/stop dry
-  env "$@" REPO=$REPO SERVE_DRY=1 LOGS=/tmp/kilo/sa_logs bash -c '
+  env "$@" REPO=$REPO SERVE_DRY=1 LOGS=$FAKE/logs bash -c '
     mkdir -p $LOGS
     source common/env.sh >/dev/null 2>&1
     vllm_env() { VLLM_BIN=/fake/vllm; FWPY=python3; FW=test; }; vllm_overlays() { :; }; vllm_cache() { :; }
     require_file() { :; }; write_endpoint() { echo "ENDPOINT $2"; }
-    sed -e "s#^vllm_env; vllm_overlays#vllm_env; vllm_overlays#" common/vllm/serve_api.sh > /tmp/kilo/sa_run.sh
+    cp common/vllm/serve_api.sh $LOGS/sa_run.sh
     # make the launcher dry and skip waiting / the load balancer
     ENGINES_DRY=1 STAGGER=0 bash -c "
       source common/env.sh >/dev/null 2>&1; source common/vllm/engines.sh
       engines_wait() { ENG_READY_S=0; return 0; }; engines_stop() { :; }
       wait() { :; }
       $(declare -f vllm_env vllm_overlays vllm_cache require_file write_endpoint)
-      source /tmp/kilo/sa_run.sh
+      source $LOGS/sa_run.sh
     " 2>&1' 2>&1
 }
 echo "== defaults with KEY: tuned path, rr, 6 x TP2"
@@ -31,10 +32,10 @@ out=$(run KEY=laguna-xs-2.1 EAGER=1 BATCHED=)
 chk "enforce-eager on all" "$(grep -c -- '--enforce-eager' <<<"$out")" 6
 chk "no batch flag" "$(grep -c max-num-batched-tokens <<<"$out")" 0
 echo "== old interface without KEY and legacy EAGER_FLAG"
-out=$(run MODEL=/tmp/kilo/fakemodel SERVED_NAME=x NREP=3 TPE=4 EAGER_FLAG=--enforce-eager)
+out=$(run MODEL=$FAKE SERVED_NAME=x NREP=3 TPE=4 EAGER_FLAG=--enforce-eager)
 chk "3 engines" "$(grep -c '^DRY' <<<"$out")" 3
 chk "legacy eager honoured" "$(grep -c -- '--enforce-eager' <<<"$out")" 3
-out=$(run MODEL=/tmp/kilo/fakemodel SERVED_NAME=x NREP=3 TPE=4 EAGER_FLAG= XPUGRAPH=1)
+out=$(run MODEL=$FAKE SERVED_NAME=x NREP=3 TPE=4 EAGER_FLAG= XPUGRAPH=1)
 chk "legacy graph honoured" "$(grep -c -- '--enforce-eager' <<<"$out")" 0
 echo "== caller overrides beat the key"
 out=$(run KEY=gpt-oss-20b NREP=2 TPE=1)

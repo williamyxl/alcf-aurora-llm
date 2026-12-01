@@ -248,6 +248,25 @@ Findings:
 5. **Prefix caching on a Mamba hybrid works once enabled** (the earlier claim that hybrids gain nothing was wrong: the cache is off by default). It doubles throughput on multi-turn sessions. CPU offload is useful only when the GPU cache is smaller than the live sessions.
 6. Limits: single engine for the Nano rows; no error bars beyond the repeat; prompts are synthetic words; turn counts and output lengths are short (16 to 32 tokens), so decode time is not represented.
 
+### 4.11b Balancer policies on a mixed multi-turn workload (Gemma 4 31B, 6 x TP2)
+Same session mix and prompts for every policy (`SAME_PROMPTS=1`, caches reset between policies): 36 sessions x 3 turns; 70% 256-token, 20% 2,048-token, 10% 8,192-token system prompts; graph, 16k batch, ctx 16384, 14 GiB KV per tile. Policies are `common/serve/lb.py` options: round-robin, least-loaded (fewest requests in flight), sticky without a load bound, sticky with the bound (an engine is the owner of a conversation only while its in-flight count is below max(2, ceil(1.5 x mean in-flight)); otherwise the next engine in hash order takes the request). Each session has its own system prompt.
+
+| Policy | Wall (s) | Out tok/s | Turn 0 TTFT p50 (ms) | Later turns TTFT p50 / p95 (ms) | Short sessions p50 / p95 (ms) | Requests per engine | Moved off owner |
+|---|---:|---:|---:|---|---|---|---:|
+| round-robin, run 1 | 88.4 | 38.5 | 8,150 | 1,600 / 25,544 | 4,265 / 26,252 | 19, 19, 18, 18, 18, 18 | - |
+| round-robin, run 2 | 71.8 | 47.2 | 2,199 | 708 / 17,407 | 653 / 18,705 | 19, 19, 18, 18, 18, 18 | - |
+| least-loaded | 64.6 | 52.5 | 1,959 | 462 / 17,418 | 428 / 16,639 | 28, 14, 26, 12, 18, 12 | - |
+| sticky, no bound | **41.2** | **82.3** | 636 | 837 / **1,648** | 632 / 15,108 | 25, 39, 7, 15, 12, 12 | 0 |
+| sticky, bounded, run 1 | 52.0 | 65.2 | 499 | 595 / 13,518 | 499 / 17,704 | 23, 21, 18, 24, 12, 12 | 21 |
+| sticky, bounded, run 2 | 51.9 | 65.2 | 489 | 606 / 1,495 | 493 / 17,005 | 23, 21, 18, 24, 12, 12 | 21 |
+
+Findings:
+1. **Sticky routing is the best policy here** (wall 41 to 52 s against 72 to 88 s for round-robin), because every follow-up turn of a dense model reuses the conversation's KV on the engine that holds it; this matches section 4.11.
+2. **The load bound costs throughput on this workload:** 52.0 and 51.9 s (reproducible to 0.2%) against 41.2 s unbounded (one run). The bound moved 21 of the 110 requests (108 session requests plus 2 warm-up requests) off their owner, and each of those pays a full re-prefill of a multi-thousand-token prompt on a dense model. The unbalanced load of the unbounded run (7 to 39 requests per engine) did **not** hurt wall time here.
+3. **Least-loaded is better than round-robin here (64.6 s against 71.8 and 88.4 s), but not distinguishably so:** round-robin differs by 23% between its own two runs. Least-loaded does not use the prefix cache, so it cannot match sticky.
+4. **None of the routing policies removes the short-session tail** (short p95 15 to 26 s in every row): a short first turn waits behind long prefills on the same engine. Separating long from short prompts does (section 4.11, length-aware pools).
+5. **What the bound is for was not measured on hardware.** With unique system prompts per session a conversation never becomes hot. A workload in which many requests share the same first two messages (a templated batch job, or `PROMPT_MODE=same` in the benchmark clients) hashes to one engine under unbounded sticky routing; the mock test (`common/serve/tests/test_lb.py`) shows 16 identical concurrent requests all landing on one backend without the bound and spreading over at least three with it. That protects throughput in the shared-prompt case at the price shown in finding 2 in the unique-prompt case.
+
 ### 4.12 Prefill/decode disaggregation: connector probe (opt-125m, one tile)
 Question: can vLLM's KV connectors run on this stack, as the first step of splitting prefill and decode across engines? One engine per connector, tiny model, `--enforce-eager`.
 
@@ -274,20 +293,28 @@ The module's own KV offloading (`--kv-offloading-size`, `OffloadingConnector` wi
 Reading:
 1. **Where the load is high the endpoint reproduces the measurements:** at c=16 and c=64 per engine the node aggregate is within 7% of the reference for gpt-oss-20b, Laguna XS and Nemotron-3-Nano (-1.8% to -6.9%), Gemma 31B at c=64 (-5.2%), and Nemotron-3-Super at c=16 (-7.3%). Gemma 31B at c=16 is 66% above its eager reference because the reference was eager.
 2. **Per-request decode speed matches the reference everywhere** (gpt-oss-20b -3.4%, Laguna XS -1.3%, Nano -4.5%, Super +1.1%), so the tuned settings are in effect in the served engines.
-3. **The c=1 aggregate shortfall comes from delivering the load through the balancer, not from the engines** (isolated with four client layouts on the same running endpoint, table below). With one client process per engine straight to the engines (the layout of section 3) the aggregate reproduces the reference (gpt-oss-20b +0.2%, Laguna XS -1.1%); through the round-robin load balancer the same endpoint reads 7% to 34% lower, with identical per-request decode speed.
+3. **The c=1 aggregate shortfall through the balancer is a property of the test's request mix, not of the engines or the balancer.** Isolated on the same running endpoint with four client layouts and two prompt modes. The default client cycles 8 different prompts, whose answers differ in length (about 170 tokens on average, 225 for the first prompt), so one engine can be given more output than another and the run ends when the slowest engine finishes; the aggregate is then below (engines x per-request speed). With one client per engine every engine gets the same two prompts and the aggregate reproduces the reference; with `PROMPT_MODE=same` (identical work per request at temperature 0) the balancer path reproduces it too.
 
-| Model (engines) | Client layout | Requests | Wall (s) | Node agg (tok/s) | vs reference | Per-request decode (tok/s) | Efficiency = agg / (clients x per-request) |
-|---|---|---:|---:|---:|---:|---:|---:|
-| gpt-oss-20b (12 x TP1), reference 1,136 | through load balancer, 2 requests per client slot | 24 | 5.5 | 1,058 | -6.8% | 96.0 | 92% |
-| | one client per engine, 2 per slot | 24 | 5.1 | 1,139 | +0.2% | 96.9 | 98% |
-| | through load balancer, 8 per slot | 96 | 21.3 | 1,093 | -3.8% | 95.9 | 95% |
-| | one client per engine, 8 per slot | 96 | 20.8 | 1,137 | +0.1% | 96.7 | 98% |
-| Laguna XS 2.1 (6 x TP2), reference 265 | through load balancer, 2 per slot | 12 | 11.6 | 175 | -33.8% | 44.1 | 66% |
-| | one client per engine, 2 per slot | 12 | 8.4 | 262 | -1.1% | 44.0 | 99% |
-| | through load balancer, 8 per slot | 48 | 33.1 | 239 | -9.7% | 43.1 | 92% |
-| | one client per engine, 8 per slot | 48 | 32.5 | 252 | -5.0% | 42.4 | 99% |
+| Model (engines) | Prompts | Client layout | Requests | Wall (s) | Node agg (tok/s) | vs reference | Per-request decode (tok/s) | Efficiency = agg / (clients x per-request) |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| gpt-oss-20b (12 x TP1), reference 1,136 | mixed | through balancer (round-robin), 2 per client slot | 24 | 5.5 | 1,058 | -6.8% | 96.0 | 92% |
+| | mixed | one client per engine, 2 per slot | 24 | 5.1 | 1,139 | +0.2% | 96.9 | 98% |
+| | mixed | through balancer (round-robin), 8 per slot | 96 | 21.3 | 1,093 | -3.8% | 95.9 | 95% |
+| | mixed | through balancer (least-loaded), 2 per slot | 24 | 5.5 | 1,068 | -6.0% | 96.6 | 92% |
+| | mixed | through balancer (least-loaded), 8 per slot | 96 | 21.8 | 1,073 | -5.5% | 96.8 | 92% |
+| Laguna XS 2.1 (6 x TP2), reference 265 | mixed | through balancer (round-robin), 2 per slot | 12 | 11.6 | 175 | -33.8% | 44.1 | 66% |
+| | mixed | one client per engine, 2 per slot | 12 | 8.4 | 262 | -1.1% | 44.0 | 99% |
+| | mixed | through balancer (round-robin), 8 per slot | 48 | 33.1 | 239 | -9.7% | 43.1 | 92% |
+| | mixed | through balancer (least-loaded), 2 per slot | 12 | 11.5 | 179 | -32.6% | 44.5 | 67% |
+| | mixed | through balancer (least-loaded), 8 per slot | 48 | 33.1 | 241 | -9.1% | 43.2 | 93% |
+| | **same** | through balancer (round-robin), 2 per slot | 12 | 10.4 | 257 | -2.9% | 44.4 | 97% |
+| | same | one client per engine, 2 per slot | 12 | 11.2 | 262 | -1.2% | 43.9 | 99% |
+| | same | through balancer (least-loaded), 2 per slot | 12 | 11.0 | 251 | -5.2% | 44.2 | 95% |
+| | same | through balancer (round-robin), 8 per slot | 48 | 43.7 | 249 | -6.0% | 42.6 | 97% |
+| | same | through balancer (least-loaded), 8 per slot | 48 | 45.0 | 244 | -8.0% | 42.6 | 95% |
+| | same | one client per engine, 8 per slot | 48 | 45.4 | 244 | -8.0% | 40.9 | 99% |
 
-   What this shows: (a) the engines deliver the reference speed (efficiency 98% to 99% with one client per engine); (b) the balancer path loses throughput that shrinks as the run gets longer (Laguna XS 34% at 12 requests, 10% at 48), which is what an imbalance between engines looks like when the run is too short to average it out; (c) cold-engine start-up is unlikely to be the cause: both models in this experiment ran with the per-engine warm-up (the first, unwarmed runs of gpt-oss-20b and Laguna XS had slowest-request time to first token of 1,402 and 842 ms; here it is 62 to 93 ms). **Probable cause, not tested:** round-robin sends the next request to the next engine in turn, not to an idle one, so with one request per engine in flight some engines get two requests and others none; a least-loaded policy should remove the loss. That test has not been run. The 10% rule is therefore applied to c >= 16 per engine and to per-request decode speed, and the c=1 aggregate through the balancer should be read as a property of round-robin routing.
+   What this shows: (a) with identical work per request the balancer path reaches 95% to 97% efficiency and 251 to 257 tok/s at 12 requests, against 66% to 67% with the mixed prompts (175 to 179 tok/s), so **the loss follows the work imbalance, not the routing policy**; (b) a **least-loaded balancer does not help**: with mixed prompts it gives the same result as round-robin (gpt-oss-20b 1,068 vs 1,058; Laguna XS 179 vs 175 at 12 requests), because at the moment the 12 requests arrive every engine is idle and both policies place one request per engine; what differs afterwards is how long each request runs, which no routing policy knows in advance; (c) the long same-prompt runs read 6% to 8% below the reference in every layout including one client per engine (244 to 249 against 265), which is the c=1 reference value being a little optimistic for longer runs and not a balancer effect; (d) the earlier explanation recorded here and in the plan (round-robin not load-aware) is **withdrawn**: the test with a least-loaded policy did not support it. The 10% rule stays applied to c >= 16 per engine and to per-request decode speed; the c=1 aggregate through the balancer should be read with the prompt mix in mind (`PROMPT_MODE=same` for a like-for-like comparison with the reference).
 4. One run each, with no repeat; the load balancer was round-robin, so these rows exclude any sticky or length-aware effect.
 
 ## 5. What each knob does (from the tables above)
@@ -304,7 +331,7 @@ Reading:
 | n-gram speculation | Natural text: slower than no drafter (Laguna XS 29.7 vs 44.2, Gemma 31B 13.6 vs 16.7); the large figures on random prompts come from the model repeating itself | Do not use |
 | Tile placement | Spread between tile pairs 2% (graph) to 8% (eager) | Not a lever |
 | Prefix caching | Repeated 4k prompt: Laguna XS 235-290 ms to 44-65 ms. Hybrid Mamba models (Nemotron) have it off by default; with `--enable-prefix-caching` Nemotron-3-Nano later turns of a 5k-token conversation drop from 4,660 to 1,604 ms median TTFT and the run from 43.7 to 21.5 s (section 4.11) | Keep on; enable explicitly on hybrids |
-| Prefix-sticky routing (`lb.py --policy sticky`) | Matched runs, 6 engines: Laguna XS later-turn median 342 to 167 ms (p95 unchanged); Gemma 31B 6 x TP2 wall 75.5 to 46.0 s, p95 18.9 to 1.6 s, median unchanged. Cost: uneven engine load | Multi-turn or shared-prefix traffic across several engines |
+| Prefix-sticky routing (`lb.py --policy sticky`; bounded by default, `--sticky-load-factor 0` = unbounded) | Matched runs, 6 engines (4.11b: unbounded 41 s, bounded 52 s, round-robin 72 to 88 s on Gemma 31B): Laguna XS later-turn median 342 to 167 ms (p95 unchanged); Gemma 31B 6 x TP2 wall 75.5 to 46.0 s, p95 18.9 to 1.6 s, median unchanged. Cost: uneven engine load | Multi-turn or shared-prefix traffic across several engines |
 | Length-aware pools + sticky (`--policy length --sticky-in-pool`) | Matched runs, Gemma 31B on 2 x TP4 + 2 x TP2: wall 76.3 to 34.1 s (2.2x), out tok/s 45 to 100, later-turn p95 18.4 to 1.2 s, short-session p95 22.1 to 0.85 s | Dense models with mixed prompt lengths |
 | CPU KV offload (`--kv-offloading-size`) | Nemotron-3-Nano: no gain when the GPU cache holds the sessions (1,604 vs 1,582 ms); with a 65k-token GPU cache and 48 sessions later-turn TTFT 7,734 to 4,010 ms, wall 47.8 to 29.7 s | Only when live sessions exceed the GPU KV cache |
 | Per-process thread caps | Required when several engines share a node: the job cgroup allows 8192 tasks and PBS sets `OMP_NUM_THREADS=208`; export `OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 RAYON_NUM_THREADS=8` | Always with more than one engine |

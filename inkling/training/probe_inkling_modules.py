@@ -13,8 +13,9 @@ import time
 import traceback
 from pathlib import Path
 
-MODEL = Path("/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/inkling/models/inkling-hf")
-OUT = Path("/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/inkling/build-llamacpp-sycl/logs/phase1_probe.json")
+WORKDIR = Path(os.environ.get("WORKDIR", Path(__file__).resolve().parents[1]))
+MODEL = WORKDIR / "models" / "inkling-hf"
+OUT = WORKDIR / "build-llamacpp-sycl" / "logs" / "phase1_probe.json"
 
 
 def _scan_modules(model) -> dict:

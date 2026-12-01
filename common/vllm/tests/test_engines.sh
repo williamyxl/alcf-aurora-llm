@@ -1,7 +1,8 @@
 set -u
+TMPD=$(mktemp -d); trap 'rm -rf "$TMPD"' EXIT
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 source common/vllm/engines.sh
-vllm_cache() { :; }; VLLM_BIN=/fake/vllm; MODEL=/m SERVED=m ENGINES_DRY=1 LOGDIR=/tmp/kilo/el TAG=t
+vllm_cache() { :; }; VLLM_BIN=/fake/vllm; MODEL=/m SERVED=m ENGINES_DRY=1 LOGDIR=$TMPD/el TAG=t
 fail=0; chk() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1: got [$2] want [$3]"; fail=1; fi; }
 echo "== equal layout 6x2, tuned defaults"
 export NREP=6 TPE=2 MML=16384 MNS=32 KVGIB=10 BATCHED=16384 PREFIX_CACHING=1 STAGGER=0; out=$( engines_start 2>&1 ); unset NREP TPE
@@ -38,11 +39,11 @@ srv=$!; sleep 1
 ( sleep 30 & live=$!; ENG_URLS=(http://127.0.0.1:18777); ENG_PIDS=($live); ENG_TILES=(0,1); ENG_LOGS=(/dev/null); ENG_T0=$(date +%s); engines_wait 10 >/dev/null; rc=$?; kill $live 2>/dev/null; chk "healthy -> rc 0" "$rc" 0 )
 kill $srv 2>/dev/null
 echo "== engine_start_one: per-variant tiles, env and arguments (JSON survives)"
-out=$( MODEL=/m ENGINES_DRY=1 TAG=t engine_start_one v1 4 2 8305 /tmp/kilo/x.log VLLM_XPU_ENABLE_XPU_GRAPH=1 FOO=bar -- --max-model-len 8192 --speculative-config '{"method":"mtp","num_speculative_tokens":3}' )
+out=$( MODEL=/m ENGINES_DRY=1 TAG=t engine_start_one v1 4 2 8305 $TMPD/x.log VLLM_XPU_ENABLE_XPU_GRAPH=1 FOO=bar -- --max-model-len 8192 --speculative-config '{"method":"mtp","num_speculative_tokens":3}' )
 chk "tiles" "$(grep -o 'tiles=[0-9,]*' <<<"$out")" "tiles=4,5"
 chk "port" "$(grep -o 'port=[0-9]*' <<<"$out" | head -1)" "port=8305"
 chk "env list" "$(grep -o 'env=\[[^]]*\]' <<<"$out")" "env=[VLLM_XPU_ENABLE_XPU_GRAPH=1 FOO=bar]"
 chk "json argument intact" "$(grep -c '{"method":"mtp","num_speculative_tokens":3}' <<<"$out")" 1
-out=$( MODEL=/m ENGINES_DRY=1 TAG=t engine_start_one v2 0 1 8306 /tmp/kilo/x.log -- --enforce-eager )
+out=$( MODEL=/m ENGINES_DRY=1 TAG=t engine_start_one v2 0 1 8306 $TMPD/x.log -- --enforce-eager )
 chk "no env" "$(grep -o 'env=\[[^]]*\]' <<<"$out")" "env=[]"
 exit $fail

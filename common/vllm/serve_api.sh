@@ -9,7 +9,8 @@
 # Escape hatches (restore the previous behaviour):
 #   EAGER=1        --enforce-eager, no XPU graph            (the old default)
 #   BATCHED=       empty = vLLM's default batching
-#   POLICY=rr|sticky|length   load-balancer policy (default rr). sticky = same conversation -> same engine; length needs LONG_TOKENS and LONG_BACKENDS
+#   POLICY=rr|least|sticky|length   load-balancer policy (default rr). least = fewest requests in flight; sticky = same conversation -> same engine
+#                    (bounded load, STICKY_LOAD_FACTOR default 1.5); length needs LONG_TOKENS and LONG_BACKENDS
 #   PREFIX_CACHING=1          turn prefix caching on explicitly (off by default for hybrid Mamba models in vLLM)
 #   SPEC='{"method":...}'     speculative decoding (drafters are opt-in; none by default)
 # Other knobs: NREP TPE LAYOUT (e.g. "4 4 2 2") MML MNS KVGIB MEMUTIL LB_PORT BASE_PORT STAGGER EXTRA_ARGS LONG_TOKENS LONG_BACKENDS STOP file.
@@ -58,7 +59,7 @@ engines_start || exit 3
 engines_wait "$LOAD_TIMEOUT"; rc=$?; [ $rc -ne 0 ] && { echo "engines not ready (rc=$rc)"; exit $rc; }
 echo "$(date -Is) all engines ready after ${ENG_READY_S}s"
 
-LBARGS="--policy $POLICY"
+LBARGS="--policy $POLICY --sticky-load-factor ${STICKY_LOAD_FACTOR:-1.5}"
 [ "$POLICY" = length ] && LBARGS="$LBARGS --long-tokens ${LONG_TOKENS:-1500} --long-backends ${LONG_BACKENDS:?POLICY=length needs LONG_BACKENDS (comma list of engine indices)} --sticky-in-pool"
 "$FWPY" "$REPO/common/serve/lb.py" --host 0.0.0.0 --port "$LB_PORT" --backends "${ENG_URLS[@]}" $LBARGS > "$LOGS/api_lb.out" 2>&1 &
 LB=$!; sleep 3

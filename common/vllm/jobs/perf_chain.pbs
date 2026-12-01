@@ -6,7 +6,8 @@
 #PBS -l filesystems=flare
 #PBS -j oe
 # Several TP8 variants back to back in ONE capacity job (the weights stay in the page cache, so later loads are fast).
-# qsub -N ch-x -l walltime=03:00:00 -v REPO=$PWD,KEY=<models.sh key>,VLIST=common/vllm/sweeps/a.txt+common/vllm/sweeps/b.txt,KVGIB_OVERRIDE=4,TAGP=sw_x[,BENCH_ARGS=--natural+--quick] common/vllm/jobs/perf_chain.pbs
+# The walltime is given on the qsub line (below), because it depends on how many variants are chained.
+# qsub -N ch-x -l walltime=03:00:00 -v REPO=$PWD,KEY=<models.sh key>,VLIST=common/vllm/sweeps/<first>.txt+common/vllm/sweeps/<second>.txt,KVGIB_OVERRIDE=4,TAGP=sw_x[,BENCH_ARGS=--natural+--quick] common/vllm/jobs/perf_chain.pbs
 cd "${REPO:?}"; source common/env.sh; source common/vllm/models.sh
 cfg "${KEY:?}" || exit 2
 [ "$OVERLAY_KERNELS" != 0 ] && export OVERLAY_KERNELS

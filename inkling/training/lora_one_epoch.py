@@ -20,7 +20,7 @@ from pathlib import Path
 import torch
 
 
-WORKDIR = Path("/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/inkling")
+WORKDIR = Path(os.environ.get("WORKDIR", Path(__file__).resolve().parents[1]))
 MODEL = WORKDIR / "models" / "inkling-hf"
 OUT_DIR = WORKDIR / "checkpoints" / "lora-smoke"
 

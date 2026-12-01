@@ -13,7 +13,7 @@ Size is the checkpoint on disk. Serve key = key in `common/vllm/models.sh`; `*-f
 | Model | Maker | Shape | Size | Serve key | Layout | Notes |
 |---|---|---|---:|---|---|---|
 | gpt-oss-20b | OpenAI | MoE, MXFP4 | 13 GB | `gpt-oss-20b` | 12 x TP1 | EAGLE3 drafter downloaded (`drafters/gpt-oss-20b-eagle3`) |
-| gpt-oss-120b | OpenAI | 117B MoE, MXFP4 | 65 GB | folder `gpt-oss-120b/` | 6 x TP2 | also runs on llama.cpp |
+| gpt-oss-120b | OpenAI | 117B MoE, MXFP4 | 65 GB | `gpt-oss-120b`; folder `gpt-oss-120b/` | 6 x TP2 | graph + 16k batch is the serving default (2.4x single-stream decode over eager); also runs on llama.cpp |
 | gpt-oss-safeguard-120b | OpenAI | MXFP4 | 65 GB | - | - | downloaded, not served |
 | Gemma 4 31B | Google | dense | 63 GB | `gemma-4-31b`, `gemma-4-31b-fast` | 6 x TP2 / 3 x TP4 | MTP assistant drafter works, EAGLE3 works, DFlash and DSpark do not |
 | Gemma 4 31B QAT w4a16 | Google | dense, INT4 | 23 GB | `gemma-4-31b-qat-w4a16` | 12 x TP1 | |

@@ -4,7 +4,7 @@
 # policy starts cold. Output: $LOGS/<TAG>.out with one SESSION_JSON= line per policy.
 #
 #   KEY=<models.sh key> POLICIES="rr sticky" [NREP=6 TPE=2 SESSIONS=24 TURNS=4 CTX=3000 MIXED=0 OUTTOK=32 TAG=route_x EXTRA_ENGINE='...' ] common/vllm/route_bench.sh
-# Policy strings: rr | sticky | "length:LONGTOKENS:LONGIDXS" e.g. length:2048:0,1   (long prompts to engines 0,1)
+# Policy strings: rr | least | sticky | sticky-unbounded (no load bound) | "length:LONGTOKENS:LONGIDXS" e.g. length:2048:0,1   (long prompts to engines 0,1)
 # SAME_PROMPTS=1 gives every policy the same session prompts (matched comparison); repeat a policy in POLICIES to see run-to-run noise.
 # Engine layouts with unequal TP (e.g. 2 x TP4 + 2 x TP2) use LAYOUT="4 4 2 2" instead of NREP/TPE.
 set -o pipefail
@@ -33,7 +33,9 @@ for pol in $POLICIES; do
   for b in "${backs[@]}"; do code=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$b/reset_prefix_cache"); [ "$code" = 200 ] || echo "WARN reset_prefix_cache http $code on $b" | tee -a "$OUT"; done; sleep 2
   case "$pol" in
     rr) ARGS="--policy rr" ;;
+    least) ARGS="--policy least" ;;
     sticky) ARGS="--policy sticky" ;;
+    sticky-unbounded) ARGS="--policy sticky --sticky-load-factor 0" ;;
     length:*) IFS=: read -r _ LT LI <<<"$pol"; ARGS="--policy length --long-tokens $LT --long-backends $LI" ;;
     length-sticky:*) IFS=: read -r _ LT LI <<<"$pol"; ARGS="--policy length --long-tokens $LT --long-backends $LI --sticky-in-pool" ;;
     *) echo "bad policy $pol"; continue ;;

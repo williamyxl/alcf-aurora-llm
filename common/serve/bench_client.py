@@ -74,8 +74,9 @@ def one_request(url, model, prompt, max_tokens):
                 wall_s=wall, server_timings=server_timings)
 
 
-def run_level(url, model, max_tokens, concurrency, n_requests):
-    prompts = [PROMPTS[i % len(PROMPTS)] for i in range(n_requests)]
+def run_level(url, model, max_tokens, concurrency, n_requests, prompt_mode="mix"):
+    # mix: cycle through PROMPTS (output lengths differ, so work per engine differs); same: PROMPTS[0] every time (equal work per request at temperature 0)
+    prompts = [PROMPTS[0 if prompt_mode == "same" else i % len(PROMPTS)] for i in range(n_requests)]
     t0 = time.perf_counter()
     with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as ex:
         results = list(ex.map(lambda p: one_request(url, model, p, max_tokens), prompts))
@@ -112,6 +113,7 @@ def main():
     ap.add_argument("--requests-per-level", type=int, default=0,
                     help="0 => n_requests == concurrency (one wave); else fixed count per level")
     ap.add_argument("--warmup", action="store_true", help="one throwaway request first")
+    ap.add_argument("--prompt-mode", choices=["mix", "same"], default="mix", help="mix = the 8 prompts in turn (default); same = the first prompt for every request")
     args = ap.parse_args()
 
     print(f"BENCH url={args.url} model={args.model} max_tokens={args.max_tokens} "
@@ -129,7 +131,7 @@ def main():
     for c in args.concurrency:
         n = c if args.requests_per_level <= 0 else args.requests_per_level
         try:
-            row = run_level(args.url, args.model, args.max_tokens, c, n)
+            row = run_level(args.url, args.model, args.max_tokens, c, n, args.prompt_mode)
         except Exception as e:
             row = dict(concurrency=c, error=f"{type(e).__name__}: {e}")
         all_rows.append(row)

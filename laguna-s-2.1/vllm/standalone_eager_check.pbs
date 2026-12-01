@@ -7,8 +7,7 @@
 #PBS -l filesystems=flare
 #PBS -N laguna-verify
 #PBS -j oe
-#PBS -o /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/logs/standalone_eager_check.out
-REPO=/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm
+REPO="${REPO:?pass -v REPO=<repo root>}"
 cd $REPO
 module use /soft/modulefiles
 module load frameworks/2026.1.0

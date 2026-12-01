@@ -9,6 +9,8 @@
 #   lblong   like lb but REPS requests per client slot (default 8), so a straggler or a start-up wave is a small part of the run
 #   directlong  like direct with REPS requests per slot
 # MODES="lb direct lblong directlong" runs all four on the same endpoint. REPS=8 sets the long modes.
+# PROMPT_MODE=mix (default) cycles 8 prompts, so engines get different work (output lengths differ); PROMPT_MODE=same sends the first prompt every time
+# (identical work per request at temperature 0), which removes work imbalance from the comparison.
 # Output: $LOGS/<TAG>.out with CHECK_JSON=, MODE_ROW= and ACCEPT_JSON= lines (ACCEPT_JSON rows carry the mode).
 set -o pipefail
 REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"; source "$REPO/common/env.sh"; source "$REPO/common/vllm/models.sh"
@@ -46,12 +48,12 @@ echo "$(date -Is) engines warmed ($NENG)" | tee -a "$OUT"
 MODES=${MODES:-lb}; REPS=${REPS:-8}
 run_lb() { # level reps_per_slot
   local C=$(( $1 * ( PER_ENGINE == 1 ? NENG : 1 ) ))
-  "$FWPY" "$REPO/common/serve/bench_client.py" --url "$URL" --model "$SERVED" --max-tokens "$MAXTOK" --concurrency "$C" --requests-per-level $((C*$2)) --warmup 2>&1 | grep -E "^BENCH_ROW=" | sed "s/^BENCH_ROW=//"
+  "$FWPY" "$REPO/common/serve/bench_client.py" --url "$URL" --model "$SERVED" --max-tokens "$MAXTOK" --concurrency "$C" --requests-per-level $((C*$2)) --warmup --prompt-mode "${PROMPT_MODE:-mix}" 2>&1 | grep -E "^BENCH_ROW=" | sed "s/^BENCH_ROW=//"
 }
 run_direct() { # level reps_per_slot : one client process per engine, level concurrent requests each; rows summed
   local L=$1 R=$2 i pids=()
   for i in $(seq 0 $((NENG-1))); do
-    "$FWPY" "$REPO/common/serve/bench_client.py" --url "http://127.0.0.1:$((${BASE_PORT:-8001}+i))/v1" --model "$SERVED" --max-tokens "$MAXTOK" --concurrency "$L" --requests-per-level $((L*R)) --warmup 2>&1 | grep -E "^BENCH_ROW=" | sed "s/^BENCH_ROW=//" > "$LOGS/${TAG}_direct_$i.row" &
+    "$FWPY" "$REPO/common/serve/bench_client.py" --url "http://127.0.0.1:$((${BASE_PORT:-8001}+i))/v1" --model "$SERVED" --max-tokens "$MAXTOK" --concurrency "$L" --requests-per-level $((L*R)) --warmup --prompt-mode "${PROMPT_MODE:-mix}" 2>&1 | grep -E "^BENCH_ROW=" | sed "s/^BENCH_ROW=//" > "$LOGS/${TAG}_direct_$i.row" &
     pids+=($!)
   done
   for p in "${pids[@]}"; do wait "$p"; done
