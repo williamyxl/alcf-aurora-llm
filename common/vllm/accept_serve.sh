@@ -3,7 +3,13 @@
 # runs the functional check (chat / reasoning / JSON / tool call) and a streaming concurrency sweep THROUGH THE LOAD BALANCER, then stops it.
 # The concurrency level is per engine in docs/RESULTS.md; here LEVELS are total client concurrency, so PER_ENGINE=1 multiplies by the engine count.
 #   KEY=laguna-xs-2.1 [LEVELS="1 16 64"] [MAXTOK=256] [PER_ENGINE=1] [SERVE_ENV='EAGER=1 BATCHED='] [TAG=accept_x] common/vllm/accept_serve.sh
-# Output: $LOGS/<TAG>.out with CHECK_JSON= and ACCEPT_JSON= lines.
+# MODES (default "lb"): which client layouts to run at each level, to separate load-balancer / client effects from engine speed:
+#   lb       one client process through the load balancer, client concurrency = level x engines, 2 requests per client slot (the original test)
+#   direct   one client process PER ENGINE straight to that engine (the method of docs/RESULTS.md section 3), summed
+#   lblong   like lb but REPS requests per client slot (default 8), so a straggler or a start-up wave is a small part of the run
+#   directlong  like direct with REPS requests per slot
+# MODES="lb direct lblong directlong" runs all four on the same endpoint. REPS=8 sets the long modes.
+# Output: $LOGS/<TAG>.out with CHECK_JSON=, MODE_ROW= and ACCEPT_JSON= lines (ACCEPT_JSON rows carry the mode).
 set -o pipefail
 REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"; source "$REPO/common/env.sh"; source "$REPO/common/vllm/models.sh"
 : "${KEY:?}"; LEVELS=${LEVELS:-"1 16 64"}; MAXTOK=${MAXTOK:-256}; PER_ENGINE=${PER_ENGINE:-1}; TAG=${TAG:-accept_$KEY}
@@ -37,18 +43,58 @@ for i in $(seq 0 $((NENG-1))); do
 done
 for p in "${WPIDS[@]}"; do wait "$p"; done
 echo "$(date -Is) engines warmed ($NENG)" | tee -a "$OUT"
+MODES=${MODES:-lb}; REPS=${REPS:-8}
+run_lb() { # level reps_per_slot
+  local C=$(( $1 * ( PER_ENGINE == 1 ? NENG : 1 ) ))
+  "$FWPY" "$REPO/common/serve/bench_client.py" --url "$URL" --model "$SERVED" --max-tokens "$MAXTOK" --concurrency "$C" --requests-per-level $((C*$2)) --warmup 2>&1 | grep -E "^BENCH_ROW=" | sed "s/^BENCH_ROW=//"
+}
+run_direct() { # level reps_per_slot : one client process per engine, level concurrent requests each; rows summed
+  local L=$1 R=$2 i pids=()
+  for i in $(seq 0 $((NENG-1))); do
+    "$FWPY" "$REPO/common/serve/bench_client.py" --url "http://127.0.0.1:$((${BASE_PORT:-8001}+i))/v1" --model "$SERVED" --max-tokens "$MAXTOK" --concurrency "$L" --requests-per-level $((L*R)) --warmup 2>&1 | grep -E "^BENCH_ROW=" | sed "s/^BENCH_ROW=//" > "$LOGS/${TAG}_direct_$i.row" &
+    pids+=($!)
+  done
+  for p in "${pids[@]}"; do wait "$p"; done
+  "$FWPY" - "$LOGS" "$TAG" "$NENG" <<'PY2'
+import sys, json
+logs, tag, n = sys.argv[1], sys.argv[2], int(sys.argv[3])
+rows = []
+for i in range(n):
+    try: rows.append(json.loads(open(f"{logs}/{tag}_direct_{i}.row").read().strip()))
+    except Exception: pass
+rows = [r for r in rows if "error" not in r]
+if not rows: print(json.dumps({"error": "no direct rows"})); sys.exit()
+print(json.dumps({"concurrency": sum(r["concurrency"] for r in rows), "n_requests": sum(r["n_requests"] for r in rows), "wall_s": max(r["wall_s"] for r in rows),
+  "ttft_ms_p50": sorted(r["ttft_ms_p50"] for r in rows)[len(rows)//2], "ttft_ms_max": max(r["ttft_ms_max"] for r in rows),
+  "client_decode_tps_per_req_mean": round(sum(r["client_decode_tps_per_req_mean"] for r in rows) / len(rows), 2),
+  "agg_gen_tps": round(sum(r["agg_gen_tps"] for r in rows), 1), "req_per_s": round(sum(r["req_per_s"] for r in rows), 3),
+  "total_gen_tokens": sum(r["total_gen_tokens"] for r in rows), "engines_ok": len(rows)}))
+PY2
+}
 for L in $LEVELS; do
-  C=$(( L * ( PER_ENGINE == 1 ? NENG : 1 ) ))
-  "$FWPY" "$REPO/common/serve/bench_client.py" --url "$URL" --model "$SERVED" --max-tokens "$MAXTOK" --concurrency "$C" --requests-per-level $((C*2)) --warmup 2>&1 | grep -E "^BENCH_ROW=" | sed "s/^/PER_ENGINE_LEVEL=$L /" | tee -a "$OUT"
+  for m in $MODES; do
+    case "$m" in
+      lb) row=$(run_lb "$L" 2) ;;
+      lblong) row=$(run_lb "$L" "$REPS") ;;
+      direct) row=$(run_direct "$L" 2) ;;
+      directlong) row=$(run_direct "$L" "$REPS") ;;
+      *) echo "bad mode $m"; continue ;;
+    esac
+    echo "MODE_ROW=$m PER_ENGINE_LEVEL=$L $row" | tee -a "$OUT"
+  done
 done
 "$FWPY" - "$OUT" "$KEY" "$READY_S" <<'PY' | tee -a "$OUT"
 import sys, json
 rows = []
 for l in open(sys.argv[1]):
-    if l.startswith("PER_ENGINE_LEVEL="):
-        lvl, rest = l.split(" ", 1); d = json.loads(rest.split("=", 1)[1].strip())
-        if "error" in d: print("ROW_ERR", lvl, d["error"][:160]); continue
-        rows.append({"per_engine_level": int(lvl.split("=")[1]), "client_concurrency": d["concurrency"], "agg_gen_tps": d["agg_gen_tps"], "req_s": d["req_per_s"],
-                     "ttft_ms_p50": d["ttft_ms_p50"], "per_req_decode_tps": d["client_decode_tps_per_req_mean"]})
+    if l.startswith("MODE_ROW="):
+        head, rest = l.strip().split(" PER_ENGINE_LEVEL=", 1); mode = head.split("=", 1)[1]
+        lvl, js = rest.split(" ", 1)
+        try: d = json.loads(js)
+        except Exception: print("ROW_ERR", mode, lvl); continue
+        if "error" in d: print("ROW_ERR", mode, lvl, str(d["error"])[:160]); continue
+        rows.append({"mode": mode, "per_engine_level": int(lvl), "client_concurrency": d["concurrency"], "n_requests": d.get("n_requests"), "wall_s": d.get("wall_s"),
+                     "agg_gen_tps": d["agg_gen_tps"], "req_s": d["req_per_s"], "ttft_ms_p50": d["ttft_ms_p50"], "ttft_ms_max": d.get("ttft_ms_max"),
+                     "per_req_decode_tps": d["client_decode_tps_per_req_mean"], "total_gen_tokens": d.get("total_gen_tokens")})
 print("ACCEPT_JSON=" + json.dumps({"key": sys.argv[2], "ready_s": int(sys.argv[3]), "rows": rows}))
 PY
