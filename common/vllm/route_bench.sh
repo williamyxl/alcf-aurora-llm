@@ -13,30 +13,19 @@ cfg "${KEY:?}" || exit 2
 NREP=${NREP:-6}; TPE_DEFAULT=${TPE_OVERRIDE:-$TPE}; LAYOUT=${LAYOUT:-$(printf '%s ' $(for _ in $(seq 1 $NREP); do echo $TPE_DEFAULT; done))}
 POLICIES=${POLICIES:-"rr sticky"}; SESSIONS=${SESSIONS:-24}; TURNS=${TURNS:-4}; CTX=${CTX:-3000}; OUTTOK=${OUTTOK:-32}; MML=${MML:-32768}
 TAG=${TAG:-route_$KEY}; OUT="$LOGS/$TAG.out"; : > "$OUT"; BASE_PORT=${BASE_PORT:-8401}; LB_PORT=${LB_PORT:-8400}; STAGGER=${STAGGER_ENGINES:-30}
-KV=${KVGIB_OVERRIDE:-$KVGIB}; EXTRA="$EXTRA_ARGS --max-num-batched-tokens 16384 ${EXTRA_ENGINE:-}"
+KV=${KVGIB_OVERRIDE:-$KVGIB}; EXTRA="$EXTRA_ARGS ${EXTRA_ENGINE:-}"
 [ "$OVERLAY_KERNELS" != 0 ] && export OVERLAY_KERNELS
 vllm_env; vllm_overlays
-export OMP_NUM_THREADS=8 MKL_NUM_THREADS=8 RAYON_NUM_THREADS=8 TOKENIZERS_PARALLELISM=false XPUGRAPH=1 VLLM_XPU_ENABLE_XPU_GRAPH=1 VLLM_SERVER_DEV_MODE=1   # dev mode exposes /reset_prefix_cache
+export VLLM_SERVER_DEV_MODE=1   # dev mode exposes /reset_prefix_cache
 export TIKTOKEN_RS_CACHE_DIR=${TIKTOKEN_RS_CACHE_DIR:-$DATA/tiktoken/.tiktoken_cache} NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
 echo "$(date -Is) host=$(hostname) key=$KEY layout=[$LAYOUT] policies=[$POLICIES] sessions=$SESSIONS turns=$TURNS ctx=$CTX mixed=${MIXED:-0} extra=[$EXTRA]" | tee -a "$OUT"
-pids=(); backs=(); first=0; i=0; T0=$(date +%s)
-for tp in $LAYOUT; do
-  port=$((BASE_PORT+i)); backs+=("http://127.0.0.1:$port")
-  ( export ZE_AFFINITY_MASK=$(seq -s, $first $((first+tp-1))); vllm_cache "${TAG}_e$i"; export VLLM_RPC_BASE_PATH="/tmp/s_${PBS_JOBID%%.*}_${TAG}_$i"; mkdir -p "$VLLM_RPC_BASE_PATH"
-    exec "$VLLM_BIN" serve "$MODEL" --tensor-parallel-size "$tp" --max-model-len "$MML" --max-num-seqs ${MNS:-32} --gpu-memory-utilization "$MEMUTIL" \
-      --kv-cache-memory-bytes $((KV*1073741824)) --served-model-name "$SERVED" --host 127.0.0.1 --port "$port" $EXTRA ) > "$LOGS/${TAG}_engine$i.out" 2>&1 &
-  pids+=($!); first=$((first+tp)); i=$((i+1)); sleep "$STAGGER"
-done
-LBP=""; cleanup() { [ -n "$LBP" ] && kill $LBP 2>/dev/null; for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done; sleep 5; for p in "${pids[@]}"; do kill -9 "$p" 2>/dev/null; done; pkill -u "$USER" -f "vllm serve $MODEL" 2>/dev/null; }
-trap cleanup EXIT
-for k in "${!backs[@]}"; do
-  until curl -sf "${backs[$k]}/health" >/dev/null 2>&1; do
-    kill -0 "${pids[$k]}" 2>/dev/null || { echo "ENGINE_DIED $k"; grep -E "Error" "$LOGS/${TAG}_engine$k.out" | grep -vE "File |warn" | tail -3 | cut -c1-250 | tee -a "$OUT"; exit 4; }
-    [ $(( $(date +%s) - T0 )) -gt "${LOAD_TIMEOUT:-2400}" ] && { echo LOAD_TIMEOUT | tee -a "$OUT"; exit 5; }
-    sleep 10
-  done
-done
-echo "$(date -Is) engines ready after $(( $(date +%s) - T0 ))s" | tee -a "$OUT"
+source "$REPO/common/vllm/engines.sh"
+export MODEL SERVED MML MNS=${MNS:-32} KVGIB=$KV MEMUTIL LAYOUT BASE_PORT STAGGER EAGER=0 BATCHED=16384 EXTRA_ARGS="$EXTRA_ARGS ${EXTRA_ENGINE:-}" LOGDIR="$LOGS" TAG
+LBP=""; trap '[ -n "$LBP" ] && kill $LBP 2>/dev/null; engines_stop' EXIT
+engines_start || exit 3
+backs=("${ENG_URLS[@]}")
+engines_wait "${LOAD_TIMEOUT:-2400}"; rc=$?; [ $rc -ne 0 ] && { echo "engines not ready (rc=$rc)" | tee -a "$OUT"; exit $rc; }
+echo "$(date -Is) engines ready after ${ENG_READY_S}s" | tee -a "$OUT"
 for pol in $POLICIES; do
   # a different seed per policy gives fresh session prompts, so no policy can reuse another's cached prefixes even if the reset were missed
   PSEED=$((11 + 100 * ${pidx:-0})); pidx=$(( ${pidx:-0} + 1 ))

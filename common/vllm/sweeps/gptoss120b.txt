@@ -1,0 +1,6 @@
+# gpt-oss-120b MXFP4 (65 GB), TP2 per engine: gate for flipping the serve default. Same tile-pair budget for every variant (12 tiles = 6 pairs; 5 variants used).
+eager_b8k     | 0  | 2 |                              | --enforce-eager --max-num-seqs 64
+graph_b8k     | 2  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1  | --max-num-seqs 64
+graph_b16k    | 4  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1  | --max-num-seqs 64 --max-num-batched-tokens 16384
+graph_b16k_s128 | 6 | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1  | --max-num-seqs 128 --max-num-batched-tokens 16384
+graph_b32k    | 8  | 2 | VLLM_XPU_ENABLE_XPU_GRAPH=1  | --max-num-seqs 64 --max-num-batched-tokens 32768

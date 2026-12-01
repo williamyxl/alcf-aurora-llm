@@ -19,7 +19,7 @@ Selected by `FW=` in `common/env.sh`; recipes call `vllm_env`.
 2. **`--max-num-batched-tokens 16384`** (default 8192 chunks long prompts): up to 2x prefill on long prompts.
 3. **Data-parallel layout.** For a model that fits on 2 tiles, six TP=2 engines beat three TP=4 engines (gpt-oss MXFP4: 11,860 vs 6,849 tok/s); two TP2 engines beat one TP4 for MoE models.
 4. **Speculative drafters:** Gemma 4 MTP assistant, Laguna DFlash, Nemotron-3-Super's built-in MTP head (`nemotron_h_mtp`), gpt-oss EAGLE3. They speed one request and, except the Nemotron head, cost aggregate throughput.
-5. **Per-process thread caps** (`OMP_NUM_THREADS=8`, `MKL_NUM_THREADS=8`, `RAYON_NUM_THREADS=8`) whenever several engines share a node: the job cgroup allows 8192 tasks and PBS sets `OMP_NUM_THREADS=208`.
+5. **Per-process thread caps** (done once in `common/vllm/engines.sh`, which every multi-engine script uses) (`OMP_NUM_THREADS=8`, `MKL_NUM_THREADS=8`, `RAYON_NUM_THREADS=8`) whenever several engines share a node: the job cgroup allows 8192 tasks and PBS sets `OMP_NUM_THREADS=208`.
 6. **Engine start stagger:** 45 s between DFlash engines, 15 s otherwise.
 7. `OVERLAY_KERNELS=1` (top-k 22) or `=9` (top-k 9 and 22) for the Nemotron models that need them.
 8. **Multi-turn traffic:** use `common/serve/lb.py --policy sticky` (or `length` with `--sticky-in-pool` for mixed prompt lengths) in front of several engines; enable `--enable-prefix-caching` on hybrid Mamba models and add `--kv-offloading-size` when sessions exceed the GPU KV cache. `/reset_prefix_cache` needs `VLLM_SERVER_DEV_MODE=1`. Cross-engine KV transfer (NIXL, `SimpleCPUOffloadConnector`) is unavailable on this stack.

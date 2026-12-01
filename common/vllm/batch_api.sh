@@ -11,7 +11,8 @@ for k in $(echo "${MODELS_LIST:?}" | tr "+" " "); do
     echo "===== $(date -Is) $k NREP=$NREP TPE=$TPE =====" | tee -a "$LOGS/batch_${PBS_JOBID%%.*}.out"
     export OVERLAY_KERNELS TOOLS MEMUTIL MODEL SERVED NREP TPE KVGIB SAMPLE EXTRA_ARGS
     # TUNED=1: XPU graph + 16384 batched tokens (docs/RESULTS.md). SPEC=<extra --speculative-config json> adds a drafter.
-    export TUNED; if [ "${TUNED:-0}" = 1 ]; then export XPUGRAPH=1 EAGER_FLAG=""; EXTRA_ARGS="$EXTRA_ARGS --max-num-batched-tokens ${BATCHED:-16384}"; fi
+    # TUNED=1 -> graph (EAGER=0) and the batch size from BATCHED / the key; otherwise the plain eager recipe of the earlier measurements.
+    export TUNED; if [ "${TUNED:-0}" = 1 ]; then export EAGER=0 BATCHED="${BATCHED:-$BATCHED_KEY}" PREFIX_CACHING="${PREFIX_CACHING:-$PREFIX_KEY}"; else export EAGER=1; unset BATCHED; fi
     [ -n "${SPEC:-}" ] && EXTRA_ARGS="$EXTRA_ARGS --speculative-config $SPEC"; export EXTRA_ARGS
     TAG=${TAG_PREFIX:-api}_$k MML=${MML:-8192} MNS=${MNS:-64} LEVELS=$(echo "${LEVELS:-1 16 64}" | tr "+" " ") MAXTOK=${MAXTOK:-256} STAGGER=${STAGGER:-15} LOAD_TIMEOUT=${LOAD_TIMEOUT:-1200} \
       timeout "$PER_MODEL_S" "$REPO/common/vllm/api_bench.sh" 2>&1 | tail -40 | cut -c1-700 | tee -a "$LOGS/batch_${PBS_JOBID%%.*}.out" )

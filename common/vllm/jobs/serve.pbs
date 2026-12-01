@@ -1,0 +1,15 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=24:00:00
+#PBS -q capacity
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -j oe
+# OpenAI-compatible endpoint for any model key in common/vllm/models.sh, behind the load balancer. Endpoint -> logs/ENDPOINT.txt
+#   qsub -N api-x -v REPO=$PWD,KEY=laguna-xs-2.1 common/vllm/jobs/serve.pbs
+#   options: EAGER=1 BATCHED= (old behaviour)  POLICY=sticky|length (+LONG_BACKENDS)  SPEC='<json>'  LAYOUT='4 4 2 2'  NREP TPE MML MNS KVGIB  (see common/vllm/serve_api.sh)
+cd "${REPO:?pass -v REPO=<repo root>}"
+source common/env.sh
+: "${KEY:?pass -v KEY=<models.sh key>}"
+common/vllm/serve_api.sh

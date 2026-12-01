@@ -11,6 +11,7 @@
 cd "${REPO:?pass -v REPO=<repo root>}"
 source common/env.sh
 # OpenAI-compatible endpoint, 6 x TP2 behind a load balancer. Endpoint -> logs/ENDPOINT.txt ; tunnel: common/serve/uan_tunnel.sh
+# Settings come from common/vllm/models.sh (key gpt-oss-120b): XPU graph + 16k batch (2.4x single-stream decode over eager, docs/RESULTS.md).
+# Previous behaviour: EAGER=1 BATCHED= qsub -v REPO=$PWD,EAGER=1,BATCHED= ... .   Other knobs: see the header of common/vllm/serve_api.sh.
 # Needs the harmony tiktoken cache once:  bash common/serve/download_tiktoken_cache.sh  (login node)
-MODEL="$MODELS/gpt-oss-120b/mxfp4-hf" SERVED_NAME=gpt-oss-120b NREP=${NREP:-6} TPE=${TPE:-2} MML=${MML:-8192} MNS=128 KVGIB=${KVGIB:-12} \
-EXTRA_ARGS="--enable-auto-tool-choice --tool-call-parser openai" common/vllm/serve_api.sh
+KEY=gpt-oss-120b MML=${MML:-8192} common/vllm/serve_api.sh

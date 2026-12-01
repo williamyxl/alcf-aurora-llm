@@ -15,6 +15,7 @@ REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"; source "$RE
 MML=${MML:-32768}; KVGIB=${KVGIB:-12}; MEMUTIL=${MEMUTIL:-0.9}; LOAD_TIMEOUT=${LOAD_TIMEOUT:-2400}; TAG=${TAG:-sweep_$SERVED}; BASE_PORT=${BASE_PORT:-8301}
 OUT="$LOGS/$TAG.out"; : > "$OUT"
 vllm_env; vllm_overlays
+source "$REPO/common/vllm/engines.sh"
 export VLLM_SERVER_DEV_MODE=${VLLM_SERVER_DEV_MODE:-0} OMP_NUM_THREADS=${ENGINE_THREADS:-8} MKL_NUM_THREADS=${ENGINE_THREADS:-8} RAYON_NUM_THREADS=${ENGINE_THREADS:-8} TOKENIZERS_PARALLELISM=false
 export TIKTOKEN_RS_CACHE_DIR=${TIKTOKEN_RS_CACHE_DIR:-$DATA/tiktoken/.tiktoken_cache}
 require_file "$MODEL/config.json" model
@@ -25,12 +26,10 @@ while IFS='|' read -r name first tp envs args; do
   name=$(trim "$name"); [ -z "$name" ] && continue; case "$name" in \#*) continue;; esac
   first=$(trim "$first"); tp=$(trim "$tp"); envs=$(trim "$envs"); args=$(trim "$args")
   port=$((BASE_PORT+i)); names+=("$name"); ports+=("$port"); i=$((i+1))
-  ( export ZE_AFFINITY_MASK=$(seq -s, "$first" $((first+tp-1))); vllm_cache "${TAG}_$name"
-    export VLLM_RPC_BASE_PATH="/tmp/s_${PBS_JOBID%%.*}_${TAG}_$name"; mkdir -p "$VLLM_RPC_BASE_PATH"
-    # shellcheck disable=SC2086
-    exec env $envs "$VLLM_BIN" serve "$MODEL" --tensor-parallel-size "$tp" --max-model-len "$MML" --gpu-memory-utilization "$MEMUTIL" \
-      --kv-cache-memory-bytes $((KVGIB*1073741824)) --served-model-name "$SERVED" --host 127.0.0.1 --port "$port" ${BASE_EXTRA:-} $args ) > "$LOGS/${TAG}_$name.engine" 2>&1 &
-  pids+=($!); echo "  variant $name tiles=$first+$tp port=$port env=[$envs] args=[$args]" | tee -a "$OUT"; sleep "${STAGGER:-12}"
+  # shellcheck disable=SC2086
+  engine_start_one "$name" "$first" "$tp" "$port" "$LOGS/${TAG}_$name.engine" ${envs:+$envs} -- --max-model-len "$MML" --gpu-memory-utilization "$MEMUTIL" \
+      --kv-cache-memory-bytes $((KVGIB*1073741824)) --served-model-name "$SERVED" ${BASE_EXTRA:-} $args
+  pids+=($ENG_ONE_PID); echo "  variant $name tiles=$first+$tp port=$port env=[$envs] args=[$args]" | tee -a "$OUT"; sleep "${STAGGER:-12}"
 done < "$VARIANTS"
 cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done; sleep 5; for p in "${pids[@]}"; do kill -9 "$p" 2>/dev/null; done; pkill -u "$USER" -f "vllm serve $MODEL" 2>/dev/null; }
 trap cleanup EXIT

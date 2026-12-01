@@ -73,7 +73,12 @@ bash gpt-oss-120b/download.sh                          # login node: fetches wei
 qsub -v REPO=$PWD common/vllm/smoke_opt125m.pbs        # ~10 min stack check (needs the opt-125m weights, see below)
 qsub -v REPO=$PWD gpt-oss-120b/vllm/dp_6xtp2.pbs       # the headline recipe
 ```
-Serve and benchmark a US-made model (keys in `common/vllm/models.sh`; `TUNED=1` adds XPU graph + 16k batch; `*-fast` keys add a drafter):
+Serve an OpenAI-compatible endpoint (keys in `common/vllm/models.sh`). The serving path defaults to the measured-best settings: XPU graph, `--max-num-batched-tokens 16384` (4096 for Nemotron-3-Ultra), prefix caching on Nemotron-3-Nano, per-process thread caps, round-robin routing. A key whose model has no graph measurement yet starts in eager mode. `EAGER=1 BATCHED=` restores the old behaviour, `POLICY=sticky|length` selects another routing policy, `SPEC=<json>` adds a drafter:
+```bash
+qsub -N api -v REPO=$PWD,KEY=laguna-xs-2.1 common/vllm/jobs/serve.pbs           # endpoint URL in logs/ENDPOINT.txt
+qsub -N acc -v REPO=$PWD,KEYS=gpt-oss-20b+laguna-xs-2.1 common/vllm/jobs/accept.pbs   # acceptance: start the endpoint, check chat/JSON/tool call, measure through the load balancer
+```
+Serve and benchmark models without the endpoint (`TUNED=1` adds XPU graph + 16k batch to the benchmark scripts; `*-fast` keys add a drafter):
 ```bash
 bash common/tools/download_us_models.sh A               # login node: weights queue (B in parallel); drafters: common/tools/download_drafters.sh
 qsub -N api -v REPO=$PWD,MODELS_LIST=laguna-xs-2.1+nemotron-3-nano,TUNED=1 common/vllm/jobs/batch.pbs     # HTTP chat/JSON/tool check + concurrency sweep
@@ -87,6 +92,7 @@ common/
   env.sh                site config: account, data dirs, module setup, engine switches (edit env.local.sh, not this)
   lib.sh                bash helpers
   vllm/                 run_bench.sh (single+concurrency), run_dp.sh (data parallel), serve_api.sh (OpenAI endpoint + LB),
+                        engines.sh (shared engine launcher), accept_serve.sh + jobs/accept.pbs (serving-path acceptance), tests/ (dry-run tests, run with bash),
                         serve_conc.py, bench_single.py, bench_conc.py, setup_overlay.sh (transformers 5.23 + top-k kernels), kernels/topk22.patch, topk9_22.patch,
                         models.sh (per-model serve settings: parsers, sampling, layout, *-fast keys), api_bench.sh + batch_api.sh (HTTP check + sweep),
                         perf_sweep.sh + jobs/perf_sweep.pbs / perf_chain.pbs + sweeps/*.txt (engine-variant tuning), route_bench.sh + jobs/route.pbs (routing policies),
@@ -129,7 +135,7 @@ Rebuild what is not in git:
 - **`ValueError ... KV cache is needed, which is larger than the available KV cache memory`.** Raise `KVGIB` or lower `--max-model-len`; speculative decoding needs about 1 GiB more.
 - **`Unsupported TopK value`.** The stock `_moe_C` has no top-k 22 or 9: use `OVERLAY_KERNELS=1` (22) or `=9` (9 and 22), never name a shell variable `OVERLAY`.
 - **`qsub: would exceed queue generic's per-user limit`.** The queued-job limit is per user across queues; `common/vllm/submit_when_free.sh` retries until a slot opens.
-- **Eager runs must pass `--enforce-eager`** (`serve_conc.py --eager`, or `EAGER_FLAG=--enforce-eager` for `serve_api.sh`); otherwise vLLM uses the inductor/compile path.
+- **Eager runs must pass `--enforce-eager`** (`serve_conc.py --eager`, or `EAGER=1` for `serve_api.sh`; the old `EAGER_FLAG=--enforce-eager` still works); otherwise vLLM uses the inductor/compile path.
 
 ## Known limits
 - Throughput is not limited to gpt-oss: node aggregates of 3k to 21k tok/s are reached by gpt-oss-20b, Laguna XS, Nemotron-3-Nano, Lightning, Granite, Trinity-Mini and Gemma 26B-A4B (data-parallel TP1/TP2 engines). The 100B+ models on TP8 (Nemotron-3-Super / Super VL / Ultra, Trinity-Large, Laguna S) stay between 115 and 2,400 tok/s.

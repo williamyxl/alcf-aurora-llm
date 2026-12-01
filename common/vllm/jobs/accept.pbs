@@ -1,0 +1,16 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -q debug
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -l walltime=00:59:00
+#PBS -j oe
+# Acceptance of the serving path for one or more model keys, one after the other in a single job.
+#   qsub -N acc-x -v REPO=$PWD,KEYS=gpt-oss-20b+laguna-xs-2.1[,LEVELS=1+16+64,SERVE_ENV=EAGER=1] common/vllm/jobs/accept.pbs
+cd "${REPO:?}"; source common/env.sh
+for k in $(echo "${KEYS:?}" | tr '+' ' '); do
+  echo "##### accept $k $(date -Is)"
+  KEY=$k LEVELS="$(echo "${LEVELS:-1 16 64}" | tr '+' ' ')" TAG="${TAGP:-accept}_$k" SERVE_ENV="${SERVE_ENV:-}" TOOLS=1 common/vllm/accept_serve.sh
+  pkill -u "$USER" -f "vllm serve" 2>/dev/null; sleep 40
+done

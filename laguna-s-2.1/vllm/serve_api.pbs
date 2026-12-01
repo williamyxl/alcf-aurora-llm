@@ -10,5 +10,6 @@
 # Submit from the repo root:   qsub -v REPO=$PWD laguna-s-2.1/vllm/serve_api.pbs      (override queue: qsub -q debug-scaling ...)
 cd "${REPO:?pass -v REPO=<repo root>}"
 source common/env.sh
-# OpenAI-compatible endpoint: 1 x TP8 (the 219 GB BF16 needs all 8 tiles), XPU graph. Endpoint -> logs/ENDPOINT.txt
-XPUGRAPH=1 EAGER_FLAG= MODEL="$MODELS/laguna-s-2.1/bf16-hf" SERVED_NAME=laguna-s-2.1 NREP=1 TPE=8 MML=${MML:-8192} MNS=128 KVGIB=${KVGIB:-12} common/vllm/serve_api.sh
+# OpenAI-compatible endpoint: 1 x TP8 (the 219 GB BF16 needs all 8 tiles), XPU graph + 16k batch. Endpoint -> logs/ENDPOINT.txt
+# Settings come from common/vllm/models.sh (key laguna-s-2.1). Optional drafter: SPEC with the Poolside DFlash model (see docs/RESULTS.md 4.9).
+KEY=laguna-s-2.1 MML=${MML:-8192} common/vllm/serve_api.sh

@@ -9,35 +9,28 @@ set -o pipefail
 REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"; source "$REPO/common/env.sh"
 : "${MODEL:?}"; : "${SERVED:?}"
 NREP=${NREP:-1}; TPE=${TPE:-8}; MML=${MML:-8192}; MNS=${MNS:-64}; KVGIB=${KVGIB:-8}; MEMUTIL=${MEMUTIL:-0.9}
-EAGER_FLAG=${EAGER_FLAG---enforce-eager}; LEVELS=${LEVELS:-"1 16 64"}; MAXTOK=${MAXTOK:-256}; TAG=${TAG:-$SERVED}
+LEVELS=${LEVELS:-"1 16 64"}; MAXTOK=${MAXTOK:-256}; TAG=${TAG:-$SERVED}
 BASE_PORT=${BASE_PORT:-8201}; LOAD_TIMEOUT=${LOAD_TIMEOUT:-2700}; STAGGER=${STAGGER:-15}
+# Engine mode. New interface: EAGER=1 (default 0 = XPU graph), BATCHED (default empty = vLLM default), PREFIX_CACHING=1.
+# Legacy interface (still honoured): EAGER_FLAG unset or --enforce-eager means eager; EAGER_FLAG= (empty) with XPUGRAPH=1 means graph.
+if [ -z "${EAGER+x}" ]; then
+  case "${EAGER_FLAG---enforce-eager}" in --enforce-eager) EAGER=1 ;; *) EAGER=0 ;; esac
+fi
 OUT="$LOGS/$TAG.out"; : > "$OUT"
+source "$REPO/common/vllm/engines.sh"
 vllm_env; vllm_overlays
-# The job cgroup caps tasks at 8192, and PBS sets OMP_NUM_THREADS=208, so every vLLM process starts ~200-thread pools and N engines hit the cap
-# ("can't start new thread" / Rust "global thread pool has not been initialized"). Force small pools (override with ENGINE_THREADS).
-export OMP_NUM_THREADS=${ENGINE_THREADS:-8} MKL_NUM_THREADS=${ENGINE_THREADS:-8} RAYON_NUM_THREADS=${ENGINE_THREADS:-8} TOKENIZERS_PARALLELISM=false
 export TIKTOKEN_RS_CACHE_DIR=${TIKTOKEN_RS_CACHE_DIR:-$DATA/tiktoken/.tiktoken_cache}
-export VLLM_RPC_BASE_PATH="/tmp/s_${PBS_JOBID%%.*}_$TAG"; mkdir -p "$VLLM_RPC_BASE_PATH"
 require_file "$MODEL/config.json" "model"
-echo "$(date -Is) host=$(hostname) tag=$TAG model=$SERVED NREP=$NREP TPE=$TPE MML=$MML MNS=$MNS KVGIB=$KVGIB eager=[$EAGER_FLAG] graph=${XPUGRAPH:-0} extra=[$EXTRA_ARGS]" | tee -a "$OUT"
-pids=(); urls=(); T0=$(date +%s)
-for r in $(seq 0 $((NREP-1))); do
-  port=$((BASE_PORT+r)); urls+=("http://127.0.0.1:$port/v1")
-  ( export ZE_AFFINITY_MASK=$(seq -s, $((r*TPE)) $((r*TPE+TPE-1))); vllm_cache "${TAG}_r$r"
-    exec "$VLLM_BIN" serve "$MODEL" --tensor-parallel-size "$TPE" --max-model-len "$MML" --max-num-seqs "$MNS" \
-      --gpu-memory-utilization "$MEMUTIL" --kv-cache-memory-bytes $((KVGIB*1073741824)) $EAGER_FLAG \
-      --served-model-name "$SERVED" --host 127.0.0.1 --port "$port" $EXTRA_ARGS ) > "$LOGS/${TAG}_engine_r$r.out" 2>&1 &
-  pids+=($!); sleep "$STAGGER"
-done
-cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done; sleep 5; for p in "${pids[@]}"; do kill -9 "$p" 2>/dev/null; done; pkill -u "$USER" -f "vllm serve $MODEL" 2>/dev/null; }
-trap cleanup EXIT
-for i in "${!urls[@]}"; do
-  until curl -sf "${urls[$i]%/v1}/health" >/dev/null 2>&1; do
-    kill -0 "${pids[$i]}" 2>/dev/null || { echo "ENGINE_DIED r$i"; tail -30 "$LOGS/${TAG}_engine_r$i.out" | tee -a "$OUT"; echo 'API_JSON={"ok":false,"stage":"load"}' | tee -a "$OUT"; exit 4; }
-    [ $(( $(date +%s) - T0 )) -gt "$LOAD_TIMEOUT" ] && { echo "LOAD_TIMEOUT"; echo 'API_JSON={"ok":false,"stage":"load_timeout"}' | tee -a "$OUT"; exit 5; }
-    sleep 10
-  done
-done
+echo "$(date -Is) host=$(hostname) tag=$TAG model=$SERVED NREP=$NREP TPE=$TPE MML=$MML MNS=$MNS KVGIB=$KVGIB eager=$EAGER batched=${BATCHED:-default} prefix_caching=${PREFIX_CACHING:-0} extra=[${EXTRA_ARGS:-}]" | tee -a "$OUT"
+export MODEL SERVED NREP TPE MML MNS KVGIB MEMUTIL EAGER BATCHED PREFIX_CACHING EXTRA_ARGS BASE_PORT STAGGER LOAD_TIMEOUT LOGDIR="$LOGS" TAG
+engines_start || exit 3
+trap engines_stop EXIT
+urls=(); for u in "${ENG_URLS[@]}"; do urls+=("$u/v1"); done; pids=("${ENG_PIDS[@]}"); T0=$ENG_T0
+engines_wait "$LOAD_TIMEOUT"; rc=$?
+if [ $rc -ne 0 ]; then
+  echo "engines not ready (rc=$rc)" | tee -a "$OUT"
+  echo "API_JSON={\"ok\":false,\"stage\":\"load\"}" | tee -a "$OUT"; exit $rc
+fi
 LOAD_S=$(( $(date +%s) - T0 )); echo "$(date -Is) all $NREP engine(s) ready after ${LOAD_S}s" | tee -a "$OUT"
 export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
 "$FWPY" "$REPO/common/serve/chat_check.py" --url "$(IFS=,; echo "${urls[*]}")" --model "$SERVED" ${SAMPLE:-} ${TOOLS:+--tools} ${CHECK_ARGS:-} 2>&1 | tee -a "$OUT"
