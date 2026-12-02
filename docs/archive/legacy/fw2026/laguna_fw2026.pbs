@@ -1,0 +1,26 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=00:59:00
+#PBS -q debug-scaling
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N laguna-fw26
+#PBS -j oe
+# Laguna S 2.1 BF16 on frameworks/2026.1.0 vLLM, TP=8 (48 heads / 8 KV heads -> TP in {2,4,8}; BF16 219 GB needs TP=8).
+set -o pipefail
+R=/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm; D=$R/fw2026
+MODEL=${MODEL:-$D/models/poolside-Laguna-S-2.1}
+MML=${MML:-8192}; MNS=${MNS:-128}; KVGIB=${KVGIB:-12}; LONGCTX=${LONGCTX:-6000}
+module use /soft/modulefiles; module load frameworks/2026.1.0
+FWPY=/opt/aurora/26.181.0/frameworks/aurora_frameworks-2026.1.0/bin/python
+export HF_HUB_OFFLINE=1 TMPDIR=/tmp ZE_FLAT_DEVICE_HIERARCHY=FLAT
+export ZE_AFFINITY_MASK=0,1,2,3,4,5,6,7 TRITON_CACHE_DIR=/tmp/tc_$PBS_JOBID SYCL_CACHE_DIR=/tmp/sc_$PBS_JOBID
+mkdir -p $TRITON_CACHE_DIR $SYCL_CACHE_DIR $D/logs
+echo "host=$(hostname) $(date -Is)"
+$FWPY $D/laguna_bench.py --model $MODEL --tp 8 --max-model-len $MML --max-num-seqs $MNS \
+  --kv-cache-memory-gib $KVGIB --long-ctx $LONGCTX --tag fw26_laguna_tp8 > $D/logs/laguna_tp8.out 2>&1
+rc=$?; echo "rc=$rc $(date -Is)"
+grep -hE "QUALITY_TEXT=|SINGLE_JSON=|CONC_JSON=|LONG_JSON=|load_s=" $D/logs/laguna_tp8.out
+[ $rc -ne 0 ] && tail -60 $D/logs/laguna_tp8.out
+exit $rc

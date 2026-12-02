@@ -1,0 +1,28 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=00:30:00
+#PBS -q debug-scaling
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N opt125m-fw26
+#PBS -j oe
+# opt-125m (fp16, dense) on frameworks/2026.1.0 vLLM, 1 tile: single-stream + 128-way concurrency.
+set -o pipefail
+R=/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm; D=$R/fw2026
+MODEL=$R/gpt-oss-120b/models/opt-125m
+module use /soft/modulefiles; module load frameworks/2026.1.0
+FWPY=/opt/aurora/26.181.0/frameworks/aurora_frameworks-2026.1.0/bin/python
+export HF_HUB_OFFLINE=1 TMPDIR=/tmp ZE_FLAT_DEVICE_HIERARCHY=FLAT ZE_AFFINITY_MASK=0
+export TRITON_CACHE_DIR=/tmp/tc_$PBS_JOBID SYCL_CACHE_DIR=/tmp/sc_$PBS_JOBID
+mkdir -p $TRITON_CACHE_DIR $SYCL_CACHE_DIR $D/logs
+echo "host=$(hostname) $(date -Is)"
+echo "=== single ==="
+$FWPY $D/vllm_bench2.py --model $MODEL --tp 1 --max-model-len 2048 --max-num-seqs 1 --gpu-mem-util 0.5 \
+  --max-tokens 128 --enforce-eager --dtype float16 --tag fw26_opt125m > $D/logs/opt125m_single.out 2>&1
+rc=$?; echo "single rc=$rc"; grep -h "PERF_JSON=" $D/logs/opt125m_single.out || grep -nE "Error|Traceback" $D/logs/opt125m_single.out | head -5
+echo "=== conc ==="
+$FWPY $D/vllm_concurrency.py --model $MODEL --tp 1 --max-model-len 2048 --max-num-seqs 128 --num-prompts 512 \
+  --max-tokens 128 --gpu-mem-util 0.5 --dtype float16 --tag fw26_opt125m_conc > $D/logs/opt125m_conc.out 2>&1
+rc=$?; echo "conc rc=$rc"; grep -h "CONC_JSON=" $D/logs/opt125m_conc.out || grep -nE "Error|Traceback" $D/logs/opt125m_conc.out | head -5
+echo "DONE $(date -Is)"

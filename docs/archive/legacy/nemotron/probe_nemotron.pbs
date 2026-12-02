@@ -1,0 +1,50 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=01:00:00
+#PBS -q debug
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N nemo-probe
+#PBS -j oe
+#PBS -o /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/nemotron/logs/probe.out
+
+# Feasibility probe for Nemotron-3-Ultra INT4 (w4a16) on one Aurora node.
+# Uses the frameworks vLLM 0.15 stack (same proven env as the gpt-oss campaign):
+#   full `module load frameworks` sets SYCL/CCL that the IPEX/Triton JIT need on XPU.
+# Default TP=8 (largest valid single-engine TP: Mamba n_groups=8 must divide TP).
+#
+# Submit:
+#   qsub -q debug nemotron/probe_nemotron.pbs
+#   qsub -q debug -v TP=8,MML=4096,MNS=1,KVGIB=8 nemotron/probe_nemotron.pbs
+
+set -o pipefail
+NEMO=/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/nemotron
+MODEL=${MODEL:-$NEMO/models/NVIDIA-Nemotron-3-Ultra-550B-A55B-quantized.w4a16}
+TP=${TP:-8}; MML=${MML:-4096}; MNS=${MNS:-1}; MEMUTIL=${MEMUTIL:-0.90}
+KVGIB=${KVGIB:-8}; MAXTOK=${MAXTOK:-64}; TAG=${TAG:-probe_tp${TP}}
+mkdir -p "$NEMO/logs"
+
+module use /opt/aurora/26.26.0/frameworks/modulefiles
+module load frameworks
+FWPY=/opt/aurora/26.26.0/frameworks/aurora_frameworks-2025.3.1/bin/python
+export HF_HUB_OFFLINE=1 TMPDIR=/tmp
+export VLLM_XPU_FUSED_MOE_USE_REF=1
+export PYTHONPATH="$NEMO:$PYTHONPATH"   # so `import nemotron_h_shim` resolves
+export VLLM_CACHE_ROOT="$NEMO/.cache/vllm"   # persist seeded model-info cache
+mkdir -p "$VLLM_CACHE_ROOT/modelinfos"
+JT=${PBS_JOBID:-$$}
+export TRITON_CACHE_DIR=/tmp/tc_${JT} SYCL_CACHE_DIR=/tmp/sc_${JT}
+mkdir -p "$TRITON_CACHE_DIR" "$SYCL_CACHE_DIR"
+
+echo "host=$(hostname) date=$(date -Is)"
+echo "MODEL=$MODEL TP=$TP MML=$MML MNS=$MNS KVGIB=$KVGIB"
+if [ ! -f "$MODEL/config.json" ]; then
+  echo "ERROR: model not found at $MODEL — run download_nemotron_w4a16.sh first"; exit 2
+fi
+
+KVARG=""; [ -n "$KVGIB" ] && KVARG="--kv-cache-memory-gib $KVGIB"
+$FWPY "$NEMO/probe_nemotron.py" --model "$MODEL" --tp "$TP" \
+  --max-model-len "$MML" --max-num-seqs "$MNS" --gpu-mem-util "$MEMUTIL" \
+  --max-tokens "$MAXTOK" --tag "$TAG" $KVARG
+echo "probe rc=$?"

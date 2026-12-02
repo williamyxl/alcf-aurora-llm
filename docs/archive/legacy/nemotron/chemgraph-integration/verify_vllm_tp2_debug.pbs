@@ -1,0 +1,96 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=01:00:00
+#PBS -q debug-scaling
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N cg-vllm-tp2
+#PBS -j oe
+#PBS -o /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/nemotron/chemgraph-integration/logs/vllm_tp2.out
+
+# Live smoke of the ChemGraph gpt-oss-120b vLLM TP=2 recipe (co-located, debug queue):
+#   1) vllm serve gpt-oss-120b MXFP4, TP=2 on tiles 0,1 (one GPU), OpenAI /v1;
+#   2) chemgraph run --model aurora:gpt-oss-120b via the new provider + config;
+#   3) confirm the tool-using EMT query completes; then stop.
+
+set -o pipefail
+NEMO=/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/nemotron
+CGI=$NEMO/chemgraph-integration
+CG_VENV=/lus/flare/projects/MatSciAI/xiaoliyan/software/venvs/chemgraph
+CENV=/lus/flare/projects/MatSciAI/xiaoliyan/software/conda/envs/aurora-llm
+MODEL=/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/gpt-oss-120b/models/openai-gpt-oss-120b
+PORT=8000; MML=4096; MNS=8; MEMUTIL=0.85; KVGIB=8
+QUERY="Build water from SMILES O, optimize it with EMT, and report the final energy."
+mkdir -p "$CGI/logs"
+
+echo "START $(date -Is) host=$(hostname) vLLM TP=2 gpt-oss-120b + ChemGraph"
+[ -e "$MODEL/config.json" ] || { echo "ERROR: model not found"; exit 2; }
+
+module use /opt/aurora/26.26.0/frameworks/modulefiles
+module load frameworks
+VLLM=/opt/aurora/26.26.0/frameworks/aurora_frameworks-2025.3.1/bin/vllm
+export TMPDIR=/tmp VLLM_XPU_FUSED_MOE_USE_REF=1
+# Compute nodes reach the internet via the ALCF proxy: allow it so openai_harmony can fetch the
+# o200k tiktoken vocab (fix for HarmonyError). Cached under TIKTOKEN_RS_CACHE_DIR after first fetch.
+export http_proxy="http://proxy.alcf.anl.gov:3128"
+export https_proxy="http://proxy.alcf.anl.gov:3128"
+export ftp_proxy="http://proxy.alcf.anl.gov:3128"
+# localhost/127.0.0.1 must bypass the proxy (server + all client calls are local).
+export no_proxy="127.0.0.1,localhost" NO_PROXY="127.0.0.1,localhost"
+export TIKTOKEN_RS_CACHE_DIR=/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/gpt-oss-120b/.tiktoken_cache
+export HF_HUB_OFFLINE=1   # model is a local path; keep hub offline
+JT=${PBS_JOBID:-$$}; export TRITON_CACHE_DIR=/tmp/tc_$JT SYCL_CACHE_DIR=/tmp/sc_$JT; mkdir -p "$TRITON_CACHE_DIR" "$SYCL_CACHE_DIR"
+# IMPORTANT (validated recipe P16/P17): for TP=2 do NOT set ZE_AFFINITY_MASK or ONEAPI_DEVICE_SELECTOR.
+# Forcing the mask/selector makes the IPEX Marlin JIT throw "No device of requested type available".
+# Under the full `module load frameworks` env, vLLM's 2 TP workers grab tiles 0,1 themselves.
+
+KVBYTES=$(( KVGIB * 1073741824 ))
+"$VLLM" serve "$MODEL" \
+  --tensor-parallel-size 2 --max-model-len "$MML" --max-num-seqs "$MNS" \
+  --gpu-memory-utilization "$MEMUTIL" --kv-cache-memory-bytes "$KVBYTES" \
+  --enforce-eager --served-model-name gpt-oss-120b \
+  --enable-auto-tool-choice --tool-call-parser openai \
+  --host 127.0.0.1 --port "$PORT" > "$CGI/logs/vllm_tp2_engine.out" 2>&1 &
+SRV_PID=$!
+
+READY=0
+for _ in $(seq 1 150); do
+  curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && { READY=1; echo "vLLM ready $(date -Is)"; break; }
+  kill -0 "$SRV_PID" 2>/dev/null || { echo "ENGINE DIED; tail:"; tail -50 "$CGI/logs/vllm_tp2_engine.out"; break; }
+  sleep 10
+done
+[ "$READY" = 1 ] || { echo "ENGINE NOT READY"; tail -80 "$CGI/logs/vllm_tp2_engine.out"; kill "$SRV_PID" 2>/dev/null; exit 4; }
+
+# pre-warm: first generation triggers vLLM JIT/compile; do it before ChemGraph's init probe (30s).
+echo "=== pre-warm (first-call JIT) ==="
+curl -s "http://127.0.0.1:$PORT/v1/chat/completions" -H 'Content-Type: application/json' \
+  -d '{"model":"gpt-oss-120b","messages":[{"role":"user","content":"hi"}],"max_tokens":8}' >/dev/null 2>&1
+echo "pre-warm done $(date -Is)"
+
+# raw tool-call probe
+echo "=== raw tool-call probe ==="
+curl -s "http://127.0.0.1:$PORT/v1/chat/completions" -H 'Content-Type: application/json' -d '{
+  "model":"gpt-oss-120b",
+  "messages":[{"role":"user","content":"What is the weather in Paris?"}],
+  "tools":[{"type":"function","function":{"name":"get_weather","description":"Get weather","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}],
+  "tool_choice":"auto","max_tokens":128}' | head -c 900; echo
+
+# ChemGraph via the aurora: provider (uses AURORA_BASE_URL; runs in the chemgraph venv, clean libs)
+export AURORA_BASE_URL="http://127.0.0.1:$PORT/v1"
+export OPENAI_API_KEY=dummy
+export CHEMGRAPH_LOG_DIR="$CGI/cg_logs_vllm_tp2"
+mkdir -p "$CHEMGRAPH_LOG_DIR"
+# proxy stays set (no_proxy already exempts 127.0.0.1 for the local endpoint)
+echo "=== ChemGraph run (aurora:gpt-oss-120b via vLLM TP=2) ==="
+LD_LIBRARY_PATH="$CENV/lib" "$CG_VENV/bin/chemgraph" run \
+  --model aurora:gpt-oss-120b --workflow single_agent --output last_message -v \
+  -q "$QUERY" 2>&1 | tee "$CGI/logs/vllm_tp2_chemgraph.out"
+echo "CHEMGRAPH_RC=${PIPESTATUS[0]}"
+
+echo "=== opt evidence ==="
+grep -aiE "run_ase|final energy|potential_energy|converged|water_opt|accepted values" "$CGI/logs/vllm_tp2_chemgraph.out" | tail -10
+echo "=== artifacts ==="; find "$CHEMGRAPH_LOG_DIR" -maxdepth 2 -type f 2>/dev/null | head
+
+kill "$SRV_PID" 2>/dev/null
+echo "DONE $(date -Is)"

@@ -1,0 +1,108 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=01:00:00
+#PBS -q debug
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N nemo-serve-test
+#PBS -j oe
+#PBS -o /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/nemotron/serve/logs/serve_test.out
+
+# DEBUG-QUEUE validation of the Nemotron-3-Ultra serving stack on ONE Aurora node (<=1h).
+#   1x `vllm serve` (TP=8, tiles 0-7) + round-robin LB on :LB_PORT (single backend for now).
+#   Waits for /health, writes ENDPOINT.txt, runs a self-smoke via client_example.py, then exits.
+# For long-running hosting, adapt this to the `capacity` queue (see PLAN.md / gpt-oss serve kit).
+#
+# Submit:
+#   qsub -q debug nemotron/serve/serve_test_debug.pbs
+#   qsub -q debug -v TP=8,MML=4096,MNS=8,KVGIB=16 nemotron/serve/serve_test_debug.pbs
+
+set -o pipefail
+SERVE=/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/nemotron/serve
+NEMO=/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/nemotron
+MODEL=${MODEL:-$NEMO/models/NVIDIA-Nemotron-3-Ultra-550B-A55B-quantized.w4a16}
+TP=${TP:-8}; MML=${MML:-4096}; MNS=${MNS:-8}; MEMUTIL=${MEMUTIL:-0.90}; KVGIB=${KVGIB:-16}
+LB_PORT=${LB_PORT:-8000}; BASE_PORT=${BASE_PORT:-8001}
+SERVED=${SERVED:-nemotron-3-ultra}
+mkdir -p "$SERVE/logs"
+
+module use /opt/aurora/26.26.0/frameworks/modulefiles
+module load frameworks
+FWPY=/opt/aurora/26.26.0/frameworks/aurora_frameworks-2025.3.1/bin/python
+export HF_HUB_OFFLINE=1 TMPDIR=/tmp VLLM_XPU_FUSED_MOE_USE_REF=1
+export PYTHONPATH="$NEMO:$PYTHONPATH"   # so the nemotron_h config shim imports
+export VLLM_CACHE_ROOT="$NEMO/.cache/vllm"   # persist seeded model-info cache (avoids crashing inspect subprocess)
+mkdir -p "$VLLM_CACHE_ROOT/modelinfos"
+# Seed the model-info cache once up front (in-process import works; the subprocess inspector SIGSEGVs)
+"$FWPY" -c "import nemotron_h_shim" 2>&1 | tail -3
+
+if [ ! -f "$MODEL/config.json" ]; then
+  echo "ERROR: model not found at $MODEL — run download_nemotron_w4a16.sh first"; exit 2
+fi
+
+NODE_IP=$(hostname -i | awk '{print $1}'); NODE=$(hostname)
+echo "$(date -Is) serving on node=$NODE ip=$NODE_IP job=$PBS_JOBID TP=$TP"
+
+# --- single TP=8 engine on tiles 0..TP-1 ---
+mask=""; for t in $(seq 0 $((TP-1))); do mask="$mask,$t"; done; mask=${mask#,}
+port=$BASE_PORT
+backends=("http://127.0.0.1:$port")
+JT=${PBS_JOBID:-$$}_r0
+(
+  export ZE_AFFINITY_MASK=$mask
+  export ZE_FLAT_DEVICE_HIERARCHY=FLAT ONEAPI_DEVICE_SELECTOR=level_zero:gpu ZES_ENABLE_SYSMAN=1
+  export TRITON_CACHE_DIR=/tmp/tc_${JT} SYCL_CACHE_DIR=/tmp/sc_${JT}
+  mkdir -p "$TRITON_CACHE_DIR" "$SYCL_CACHE_DIR"
+  echo "[engine 0] tiles=$mask port=$port"
+  KVBYTES=$(( KVGIB * 1073741824 ))
+  # Launch `vllm serve` via python so the nemotron_h config shim is imported first
+  # (registers nemotron_h -> NemotronHUltraConfig before vLLM reads the model config).
+  "$FWPY" -c "import nemotron_h_shim; from vllm.entrypoints.cli.main import main; main()" \
+    serve "$MODEL" \
+    --tensor-parallel-size "$TP" --max-model-len "$MML" --max-num-seqs "$MNS" \
+    --gpu-memory-utilization "$MEMUTIL" --kv-cache-memory-bytes "$KVBYTES" \
+    --enforce-eager --trust-remote-code --served-model-name "$SERVED" \
+    --host 127.0.0.1 --port "$port" > "$SERVE/logs/engine_r0.out" 2>&1
+) &
+ENG_PID=$!
+
+# --- wait for the engine to become ready (Nemotron INT4 load can take several minutes) ---
+READY=0
+for _ in $(seq 1 90); do
+  curl -sf "http://127.0.0.1:$port/health" >/dev/null 2>&1 && { READY=1; echo "engine ready"; break; }
+  kill -0 "$ENG_PID" 2>/dev/null || { echo "ENGINE DIED before ready; see logs/engine_r0.out"; break; }
+  sleep 10
+done
+if [ "$READY" != 1 ]; then
+  echo "ENGINE NOT READY — tail of engine log:"; tail -40 "$SERVE/logs/engine_r0.out" 2>/dev/null
+  kill "$ENG_PID" 2>/dev/null; exit 4
+fi
+
+# --- start LB ---
+"$FWPY" "$SERVE/lb.py" --host 0.0.0.0 --port "$LB_PORT" --backends "${backends[@]}" \
+  > "$SERVE/logs/lb.out" 2>&1 &
+LB_PID=$!
+sleep 3
+
+cat > "$SERVE/ENDPOINT.txt" <<EOF
+node=$NODE
+ip=$NODE_IP
+lb_url=http://$NODE_IP:$LB_PORT/v1
+model=$SERVED
+job=$PBS_JOBID
+started=$(date -Is)
+engines=${backends[*]}
+EOF
+echo "ENDPOINT: http://$NODE_IP:$LB_PORT/v1  (see $SERVE/ENDPOINT.txt)"
+
+# --- self smoke test through the LB (single + small concurrency) ---
+echo "=== SMOKE: single prompt ==="
+"$FWPY" "$SERVE/client_example.py" --url "http://127.0.0.1:$LB_PORT/v1" --max-tokens 128
+echo "=== SMOKE: 8-way concurrency ==="
+"$FWPY" "$SERVE/client_example.py" --url "http://127.0.0.1:$LB_PORT/v1" --n 8 --concurrency 8 --max-tokens 64
+echo "=== LB health ==="; curl -s "http://127.0.0.1:$LB_PORT/lb-health"; echo
+
+echo "=== serve test complete; shutting down ==="
+kill "$LB_PID" 2>/dev/null; kill "$ENG_PID" 2>/dev/null
+echo "$(date -Is) serve test job $PBS_JOBID exiting"

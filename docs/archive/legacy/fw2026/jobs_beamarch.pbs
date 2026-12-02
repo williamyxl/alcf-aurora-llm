@@ -1,0 +1,11 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=00:59:00
+#PBS -q debug
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N beam-arch
+#PBS -j oe
+cd /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/fw2026
+OVERLAY=1 ./run_serve.sh beam_dummy /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/fw2026/models/reflection-Beam-1.0-501B-A23B-bf16 8 --tp 8 --max-model-len 4096 --mns 64 --nprompts 128 --kv-gib 6 --load-format dummy --hf-overrides @/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/fw2026/overlay/beam_6l.json --no-chat --eager

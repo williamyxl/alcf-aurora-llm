@@ -1,4 +1,4 @@
-> **Planning document, written before execution.** The minimal-compile plan was carried out: see `docs/ENGINES.md` and `common/vllm/setup_overlay.sh`. Statements about what was 'expected' predate the measurements in the per-model READMEs.
+> **Planning document, written before execution.** The minimal-compile plan was carried out: see `docs/ENGINES.md` and `common/vllm/setup_overlay.sh` (this file now lives in `docs/archive/plans/`). Statements about what was 'expected' predate the measurements in the per-model READMEs.
 
 # Minimal-compile plan: model compatibility on Aurora PVC
 

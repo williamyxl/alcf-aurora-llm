@@ -1,0 +1,55 @@
+Welcome xiaoliyan to ALCF Aurora!!
+Welcome xiaoliyan to ALCF Aurora!!
+host=x4510c4s1b0n0 date=2026-08-16T14:48:00+00:00 NINST=12 NP=16 THREADS=8
+[inst 0] tile=0 cpus=1-8 hbm=2
+[inst 1] tile=1 cpus=9-16 hbm=2
+[inst 2] tile=2 cpus=17-24 hbm=2
+[inst 3] tile=3 cpus=25-32 hbm=2
+[inst 4] tile=4 cpus=33-40 hbm=2
+[inst 5] tile=5 cpus=41-48 hbm=2
+[inst 6] tile=6 cpus=53-60 hbm=3
+[inst 7] tile=7 cpus=61-68 hbm=3
+[inst 8] tile=8 cpus=69-76 hbm=3
+[inst 9] tile=9 cpus=77-84 hbm=3
+[inst 10] tile=10 cpus=85-92 hbm=3
+[inst 11] tile=11 cpus=93-100 hbm=3
+/var/spool/pbs/mom_priv/jobs/8759985.aurora-pbs-0001.hostmgmt.cm.aurora.alcf.anl.gov.SC: line 32: 26172 Aborted                 numactl --physcpubind=$cpus --membind=$hbm "$BIN/llama-batched-bench" -m "$GGUF" -c "$CTX" -ngl 99 -fa on -sm none -ncmoe 99 -t $THREADS --numa numactl -npp "$PP" -ntg "$TG" -npl "$NP" > "$CAMP/logs/${TAG}_i${i}.out" 2>&1
+[inst 1] done rc=134
+/var/spool/pbs/mom_priv/jobs/8759985.aurora-pbs-0001.hostmgmt.cm.aurora.alcf.anl.gov.SC: line 32: 26180 Aborted                 numactl --physcpubind=$cpus --membind=$hbm "$BIN/llama-batched-bench" -m "$GGUF" -c "$CTX" -ngl 99 -fa on -sm none -ncmoe 99 -t $THREADS --numa numactl -npp "$PP" -ntg "$TG" -npl "$NP" > "$CAMP/logs/${TAG}_i${i}.out" 2>&1
+/var/spool/pbs/mom_priv/jobs/8759985.aurora-pbs-0001.hostmgmt.cm.aurora.alcf.anl.gov.SC: line 32: 26164 Aborted                 numactl --physcpubind=$cpus --membind=$hbm "$BIN/llama-batched-bench" -m "$GGUF" -c "$CTX" -ngl 99 -fa on -sm none -ncmoe 99 -t $THREADS --numa numactl -npp "$PP" -ntg "$TG" -npl "$NP" > "$CAMP/logs/${TAG}_i${i}.out" 2>&1
+/var/spool/pbs/mom_priv/jobs/8759985.aurora-pbs-0001.hostmgmt.cm.aurora.alcf.anl.gov.SC: line 32: 26714 Aborted                 numactl --physcpubind=$cpus --membind=$hbm "$BIN/llama-batched-bench" -m "$GGUF" -c "$CTX" -ngl 99 -fa on -sm none -ncmoe 99 -t $THREADS --numa numactl -npp "$PP" -ntg "$TG" -npl "$NP" > "$CAMP/logs/${TAG}_i${i}.out" 2>&1
+/var/spool/pbs/mom_priv/jobs/8759985.aurora-pbs-0001.hostmgmt.cm.aurora.alcf.anl.gov.SC: line 32: 26204 Aborted                 numactl --physcpubind=$cpus --membind=$hbm "$BIN/llama-batched-bench" -m "$GGUF" -c "$CTX" -ngl 99 -fa on -sm none -ncmoe 99 -t $THREADS --numa numactl -npp "$PP" -ntg "$TG" -npl "$NP" > "$CAMP/logs/${TAG}_i${i}.out" 2>&1
+/var/spool/pbs/mom_priv/jobs/8759985.aurora-pbs-0001.hostmgmt.cm.aurora.alcf.anl.gov.SC: line 32: 26236 Aborted                 numactl --physcpubind=$cpus --membind=$hbm "$BIN/llama-batched-bench" -m "$GGUF" -c "$CTX" -ngl 99 -fa on -sm none -ncmoe 99 -t $THREADS --numa numactl -npp "$PP" -ntg "$TG" -npl "$NP" > "$CAMP/logs/${TAG}_i${i}.out" 2>&1
+[inst 2] done rc=134
+[inst 0] done rc=134
+[inst 10] done rc=134
+[inst 5] done rc=134
+[inst 9] done rc=134
+/var/spool/pbs/mom_priv/jobs/8759985.aurora-pbs-0001.hostmgmt.cm.aurora.alcf.anl.gov.SC: line 32: 26188 Aborted                 numactl --physcpubind=$cpus --membind=$hbm "$BIN/llama-batched-bench" -m "$GGUF" -c "$CTX" -ngl 99 -fa on -sm none -ncmoe 99 -t $THREADS --numa numactl -npp "$PP" -ntg "$TG" -npl "$NP" > "$CAMP/logs/${TAG}_i${i}.out" 2>&1
+[inst 3] done rc=134
+/var/spool/pbs/mom_priv/jobs/8759985.aurora-pbs-0001.hostmgmt.cm.aurora.alcf.anl.gov.SC: line 32: 26196 Aborted                 numactl --physcpubind=$cpus --membind=$hbm "$BIN/llama-batched-bench" -m "$GGUF" -c "$CTX" -ngl 99 -fa on -sm none -ncmoe 99 -t $THREADS --numa numactl -npp "$PP" -ntg "$TG" -npl "$NP" > "$CAMP/logs/${TAG}_i${i}.out" 2>&1
+/var/spool/pbs/mom_priv/jobs/8759985.aurora-pbs-0001.hostmgmt.cm.aurora.alcf.anl.gov.SC: line 32: 26722 Aborted                 numactl --physcpubind=$cpus --membind=$hbm "$BIN/llama-batched-bench" -m "$GGUF" -c "$CTX" -ngl 99 -fa on -sm none -ncmoe 99 -t $THREADS --numa numactl -npp "$PP" -ntg "$TG" -npl "$NP" > "$CAMP/logs/${TAG}_i${i}.out" 2>&1
+[inst 4] done rc=134
+[inst 11] done rc=134
+/var/spool/pbs/mom_priv/jobs/8759985.aurora-pbs-0001.hostmgmt.cm.aurora.alcf.anl.gov.SC: line 32: 26228 Aborted                 numactl --physcpubind=$cpus --membind=$hbm "$BIN/llama-batched-bench" -m "$GGUF" -c "$CTX" -ngl 99 -fa on -sm none -ncmoe 99 -t $THREADS --numa numactl -npp "$PP" -ntg "$TG" -npl "$NP" > "$CAMP/logs/${TAG}_i${i}.out" 2>&1
+[inst 8] done rc=134
+/var/spool/pbs/mom_priv/jobs/8759985.aurora-pbs-0001.hostmgmt.cm.aurora.alcf.anl.gov.SC: line 32: 26220 Aborted                 numactl --physcpubind=$cpus --membind=$hbm "$BIN/llama-batched-bench" -m "$GGUF" -c "$CTX" -ngl 99 -fa on -sm none -ncmoe 99 -t $THREADS --numa numactl -npp "$PP" -ntg "$TG" -npl "$NP" > "$CAMP/logs/${TAG}_i${i}.out" 2>&1
+[inst 7] done rc=134
+/var/spool/pbs/mom_priv/jobs/8759985.aurora-pbs-0001.hostmgmt.cm.aurora.alcf.anl.gov.SC: line 32: 26212 Aborted                 numactl --physcpubind=$cpus --membind=$hbm "$BIN/llama-batched-bench" -m "$GGUF" -c "$CTX" -ngl 99 -fa on -sm none -ncmoe 99 -t $THREADS --numa numactl -npp "$PP" -ntg "$TG" -npl "$NP" > "$CAMP/logs/${TAG}_i${i}.out" 2>&1
+[inst 6] done rc=134
+ALL_INST_DONE wall=769.834206891s date=2026-08-16T15:00:50+00:00
+=== per-instance S_TG rows ===
+inst 0: 
+inst 1: 
+inst 2: 
+inst 3: 
+inst 4: 
+inst 5: 
+inst 6: 
+inst 7: 
+inst 8: 
+inst 9: 
+inst 10: 
+inst 11: 
+=== node aggregate S_TG ===
+NODE_AGGREGATE_LLAMA instances=0 sum_gen_tok_s=0.0

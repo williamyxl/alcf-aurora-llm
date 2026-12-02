@@ -11,7 +11,7 @@ BF16, one engine on 8 tiles (TP8), XPU graph, `--max-num-batched-tokens 16384`; 
 | XPU graph, offline engine | 36.6 to 37.0 | 1,069 to 1,084 | 58 ms | 2,342 to 2,423 tok/s, 18.3 to 18.9 req/s at 128-way | `vllm/serve_conc_graph.pbs`; 512 of 512 requests OK; load 867 s including about 53 s compile and graph capture |
 | graph + 16k batch, HTTP | 36.8 (natural text 35.7) | 12,748 at 4k tokens | 105 ms at 128 tokens, 323 ms at 4k | 412 tok/s at c=16 | 16 x 4k burst prefill 17,980 tok/s; repeated 4k prompt 52 ms |
 | graph + 16k batch + DFlash x8 (`drafters/laguna-s-2.1-dflash`), HTTP | 122.5 on repetitive text, **75.5 on natural text** (accept 24%, mean accepted length 2.96) | 11,521 at 4k tokens | 94 ms at 128 tokens, 354 ms at 4k | 272 tok/s at c=16 | the drafter cuts engine throughput at 16 concurrent requests by 34% |
-| FP8, eager | 2.84 | - | - | 129.5 tok/s | works but about 5x slower than BF16; not recommended |
+| FP8, eager | 2.84 | - | - | 129.5 tok/s | works but about 5x slower than BF16; not recommended (checkpoint deleted after this measurement; `download.sh` shows how to fetch it again) |
 | INT4 (w4a16), 3 x TP4, eager, HTTP | 12.1 | - | 99 ms | 480 tok/s at c=16, 1,919 at c=64 per node | passes chat and tool call, leaks `</think>` into content on the JSON-only prompt |
 
 ## Triton shadowing (fixed)

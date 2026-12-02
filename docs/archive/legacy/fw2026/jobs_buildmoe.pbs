@@ -1,0 +1,11 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=00:59:00
+#PBS -q debug
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N build-moe
+#PBS -j oe
+cd /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/fw2026
+JOBS=48 bash /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/fw2026/overlay/kernels_build/build_moe.sh

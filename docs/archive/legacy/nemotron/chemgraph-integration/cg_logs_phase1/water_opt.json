@@ -1,0 +1,79 @@
+{
+    "input_structure_file": "/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/nemotron/chemgraph-integration/cg_logs_phase1/water.xyz",
+    "converged": true,
+    "final_structure": {
+        "numbers": [
+            8,
+            1,
+            1
+        ],
+        "positions": [
+            [
+                0.0074202249471279355,
+                0.4775479548590447,
+                1.1142029064291433e-18
+            ],
+            [
+                -0.8371074105808205,
+                -0.22582450239305424,
+                1.0913801366742579e-19
+            ],
+            [
+                0.8296871856336924,
+                -0.2517234524659905,
+                2.199431927788964e-21
+            ]
+        ],
+        "cell": [
+            [
+                0.0,
+                0.0,
+                0.0
+            ],
+            [
+                0.0,
+                0.0,
+                0.0
+            ],
+            [
+                0.0,
+                0.0,
+                0.0
+            ]
+        ],
+        "pbc": [
+            false,
+            false,
+            false
+        ]
+    },
+    "simulation_input": {
+        "input_structure_file": "/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/nemotron/chemgraph-integration/cg_logs_phase1/water.xyz",
+        "output_results_file": "water_opt.json",
+        "driver": "opt",
+        "optimizer": "bfgs",
+        "calculator": {
+            "calculator_type": "emt",
+            "asap_cutoff": false
+        },
+        "fmax": 0.01,
+        "steps": 200,
+        "temperature": null,
+        "pressure": 101325.0
+    },
+    "potential_energy": 1.8790507090743178,
+    "single_point_energy": 1.8790507090743178,
+    "energy_unit": "eV",
+    "dipole_value": [
+        null,
+        null,
+        null
+    ],
+    "dipole_unit": " e * angstrom",
+    "vibrational_frequencies": {},
+    "ir_data": {},
+    "thermochemistry": {},
+    "success": true,
+    "error": "",
+    "wall_time": 0.5820355415344238
+}

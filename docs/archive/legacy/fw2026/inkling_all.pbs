@@ -1,0 +1,29 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=00:59:00
+#PBS -q debug-scaling
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N ink-all
+#PBS -j oe
+# Inkling UD-IQ1_S (llama.cpp SYCL, pure-GPU 12 tiles): single-stream decode, then batched-bench NP=64 and 128.
+set -o pipefail
+R=/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm
+BIN=$R/inkling/build-llamacpp-sycl/build/bin
+GGUF=$R/inkling/models/unsloth-Inkling-GGUF/UD-IQ1_S/inkling-UD-IQ1_S-00001-of-00007.gguf
+module load oneapi/release/2025.3.1
+export ZE_FLAT_DEVICE_HIERARCHY=FLAT ONEAPI_DEVICE_SELECTOR=level_zero:gpu GGML_SYCL_ENABLE_VMM=0
+export ZE_AFFINITY_MASK=$(seq -s, 0 11)
+TS=$(python3 -c "print(','.join(['%.10f'%(1/12)]*12))")
+COMMON=(-m "$GGUF" -ngl 99 -sm layer -ts "$TS" -fa on --no-mmap)
+echo "host=$(hostname) $(date -Is)"
+echo "=== single stream PG12 ==="
+"$BIN/llama-completion" "${COMMON[@]}" -c 4096 -p "What is a metal-organic framework (MOF)? Answer in one short paragraph." \
+  -n 128 --seed 42 -no-cnv --single-turn --jinja --temp 1.0 --top-p 1.0 --top-k 0 --min-p 0.01 --no-display-prompt -v 2>&1 \
+  | grep -E "llama_perf|eval time|load time|prompt eval|MOF|metal" | head -20
+echo "=== batched-bench NP=64 ==="
+"$BIN/llama-batched-bench" "${COMMON[@]}" -c 16384 -npp 64 -ntg 128 -npl 64 2>&1 | tail -8
+echo "=== batched-bench NP=128 ==="
+"$BIN/llama-batched-bench" "${COMMON[@]}" -c 32768 -npp 64 -ntg 128 -npl 128 2>&1 | tail -8
+echo "DONE $(date -Is)"

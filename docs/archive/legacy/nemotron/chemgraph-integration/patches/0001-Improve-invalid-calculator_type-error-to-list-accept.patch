@@ -1,0 +1,123 @@
+From f9896bb55002d89dab8f834e902398f5457b557e Mon Sep 17 00:00:00 2001
+From: Xiaoli Yan <williamyxl@gmail.com>
+Date: Thu, 20 Aug 2026 04:11:08 +0000
+Subject: [PATCH] Improve invalid calculator_type error to list accepted field
+ values
+
+The calculator validation error listed calculator class names (e.g. 'EMTCalc'),
+which misled tool-calling agents into passing the class name as
+'calculator_type' and looping on the same invalid value. The error now names the
+accepted 'calculator_type' field values (e.g. 'emt', 'mace_mp') derived from
+each available calculator's field (Literal members or default), while still
+listing the available calculator classes for context.
+
+Adds a regression test.
+---
+ src/chemgraph/schemas/ase_input.py | 45 +++++++++++++++++++++++++++---
+ tests/test_calculators.py          | 18 ++++++++++++
+ 2 files changed, 59 insertions(+), 4 deletions(-)
+
+diff --git a/src/chemgraph/schemas/ase_input.py b/src/chemgraph/schemas/ase_input.py
+index b18fa35..8ad38ab 100644
+--- a/src/chemgraph/schemas/ase_input.py
++++ b/src/chemgraph/schemas/ase_input.py
+@@ -100,6 +100,39 @@ def _calculator_key(name: str) -> str:
+     return _CALCULATOR_ALIASES.get(normalized, normalized[:4])
+ 
+ 
++def _accepted_calculator_types(calc_class: Type[BaseModel]) -> list[str]:
++    """Return the accepted ``calculator_type`` values for a calculator class.
++
++    The agent must supply the ``calculator_type`` *field value* (e.g. ``"emt"``),
++    not the class name (``"EMTCalc"``). This reads the value(s) allowed by the
++    class's ``calculator_type`` field -- the members of a ``Literal`` when the
++    field is constrained, otherwise its default -- so error messages can name
++    what a caller should actually pass.
++    """
++    import typing
++
++    field = getattr(calc_class, "model_fields", {}).get("calculator_type")
++    if field is None:
++        return []
++    annotation = getattr(field, "annotation", None)
++    if typing.get_origin(annotation) is typing.Literal:
++        return [str(v) for v in typing.get_args(annotation)]
++    default = getattr(field, "default", None)
++    return [str(default)] if isinstance(default, str) and default else []
++
++
++def _accepted_calculator_type_hint(
++    calculator_classes: List[Type[BaseModel]],
++) -> str:
++    """Build a human/agent-friendly list of accepted ``calculator_type`` values."""
++    values: list[str] = []
++    for calc_class in calculator_classes:
++        for value in _accepted_calculator_types(calc_class):
++            if value not in values:
++                values.append(value)
++    return ", ".join(repr(v) for v in values)
++
++
+ # Define all possible calculator classes
+ _all_calculator_classes: List[Optional[Type[BaseModel]]] = [
+     FAIRChemCalc,
+@@ -171,9 +204,11 @@ def _coerce_calculator_payload(data: Any) -> Any:
+ 
+         calc_key = _calculator_key(calc_name)
+         if calc_key not in available_calcs:
++            accepted = _accepted_calculator_type_hint(available_calculator_classes)
+             raise ValueError(
+-                f"Calculator {calc_name} is not an allowed or available calculator. "
+-                f"Available calculators are: {available_calc_names}"
++                f"Calculator {calc_name!r} is not an allowed or available "
++                "calculator. Set 'calculator_type' to one of these accepted "
++                f"values: {accepted} (available calculators: {available_calc_names})."
+             )
+ 
+         calculator_class = available_calcs[calc_key]
+@@ -187,9 +222,11 @@ def _coerce_calculator_payload(data: Any) -> Any:
+         calc_type_name = calc.__class__.__name__
+         calc_key = _calculator_key(calc_type_name.removesuffix("Calc"))
+         if calc_key not in available_calcs:
++            accepted = _accepted_calculator_type_hint(available_calculator_classes)
+             raise ValueError(
+-                f"Calculator {calc_type_name} is not an allowed or available calculator. "
+-                f"Available calculators are: {available_calc_names}"
++                f"Calculator {calc_type_name} is not an allowed or available "
++                "calculator. Set 'calculator_type' to one of these accepted "
++                f"values: {accepted} (available calculators: {available_calc_names})."
+             )
+     return data
+ 
+diff --git a/tests/test_calculators.py b/tests/test_calculators.py
+index 4296637..260f7d1 100644
+--- a/tests/test_calculators.py
++++ b/tests/test_calculators.py
+@@ -42,6 +42,24 @@ def test_default_calculator_is_in_detected_available_calculators():
+     assert default in context
+ 
+ 
++def test_invalid_calculator_type_error_lists_accepted_values():
++    # Regression: the error used to list class names (e.g. "EMTCalc"), which
++    # misled agents into passing the class name as calculator_type. It should
++    # instead name the accepted calculator_type field values (e.g. "emt").
++    from chemgraph.schemas.ase_input import ASEInputSchema
++
++    with pytest.raises(ValidationError) as excinfo:
++        ASEInputSchema(
++            input_structure_file="water.xyz",
++            driver="opt",
++            calculator={"calculator_type": "EMTCalc"},
++        )
++
++    message = str(excinfo.value)
++    assert "accepted values" in message
++    assert "'emt'" in message
++
++
+ @pytest.mark.skipif(
+     importlib.util.find_spec("mace") is None, reason="MACE not installed"
+ )
+-- 
+2.35.3
+

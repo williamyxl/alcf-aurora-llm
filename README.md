@@ -129,13 +129,14 @@ common/
   vllm/*.pbs            vLLM recipes
   training/             LoRA smoke tests (reference only; env no longer exists; paths now derive from the repo or $WORKDIR)
 docs/                   RESULTS.md (all measured results), MODELS.md (model catalog), ENGINES.md (versions, switches, hardware),
-                        build plans (BUILD_VLLM_XPU_PLAN.md, MINIMAL_COMPILE_PLAN.md, MIXED_WORKLOAD_PLAN.md)
+                        202612_plan.md (the campaign plan and its outcomes), archive/ (first-campaign notes and the three early plans)
+sglang/, sgl-kernel-xpu/  upstream SGLang checkouts as git submodules (`git submodule update --init` fetches them; no recipe or result here uses SGLang)
 data/   (gitignored)    store/ weights  models/<model>/<variant> links  llamacpp/ builds  overlay/  -- relocate with DATA=
 logs/   (gitignored)
 ```
 
 ## Data and engines (not in git)
-Weights (about 6.2 TB here), the two llama.cpp builds and the vLLM overlays live under `$DATA` (default `./data`; point it at project storage with `DATA=` in `common/env.local.sh`). Recipes only ever refer to `$MODELS/<model>/<variant>`, so relocating data means re-linking, not editing scripts.
+Weights (about 5.8 TB here after the cleanup in `docs/202612_plan.md` section 14), the two llama.cpp builds and the vLLM overlays live under `$DATA` (default `./data`; point it at project storage with `DATA=` in `common/env.local.sh`). Recipes only ever refer to `$MODELS/<model>/<variant>`, so relocating data means re-linking, not editing scripts.
 
 Rebuild what is not in git:
 - **vLLM**: nothing to build; it comes from the Aurora module. For the add-ons: `common/vllm/setup_overlay.sh py` (login node) and `qsub -v REPO=$PWD common/vllm/setup_overlay.pbs` (compiles the kernel on a compute node).

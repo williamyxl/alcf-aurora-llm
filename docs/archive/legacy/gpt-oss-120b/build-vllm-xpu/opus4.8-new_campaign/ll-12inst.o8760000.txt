@@ -1,0 +1,25 @@
+Welcome xiaoliyan to ALCF Aurora!!
+Welcome xiaoliyan to ALCF Aurora!!
+host=x4600c0s0b0n0 date=2026-08-16T15:06:40+00:00 NINST=6 NP=16 THREADS=16
+[inst 0] tile=0 cpus=1-16 hbm=2
+[inst 1] tile=1 cpus=9-24 hbm=2
+[inst 2] tile=2 cpus=17-32 hbm=2
+[inst 3] tile=3 cpus=25-40 hbm=2
+[inst 4] tile=4 cpus=33-48 hbm=2
+[inst 5] tile=5 cpus=41-56 hbm=2
+[inst 0] done rc=0
+[inst 4] done rc=0
+[inst 5] done rc=0
+[inst 1] done rc=0
+[inst 3] done rc=0
+[inst 2] done rc=0
+ALL_INST_DONE wall=204.200947103s date=2026-08-16T15:10:04+00:00
+=== per-instance S_TG rows ===
+inst 0: |    64 |    128 |   16 |   3072 |    3.531 |   290.03 |   90.556 |    22.62 |   94.087 |    32.65 |
+inst 1: |    64 |    128 |   16 |   3072 |    3.829 |   267.42 |  123.329 |    16.61 |  127.158 |    24.16 |
+inst 2: |    64 |    128 |   16 |   3072 |    3.715 |   275.66 |  138.877 |    14.75 |  142.592 |    21.54 |
+inst 3: |    64 |    128 |   16 |   3072 |    3.790 |   270.15 |  134.872 |    15.18 |  138.662 |    22.15 |
+inst 4: |    64 |    128 |   16 |   3072 |    3.235 |   316.53 |   97.349 |    21.04 |  100.584 |    30.54 |
+inst 5: |    64 |    128 |   16 |   3072 |    3.520 |   290.95 |  103.991 |    19.69 |  107.511 |    28.57 |
+=== node aggregate S_TG ===
+NODE_AGGREGATE_LLAMA instances=6 sum_gen_tok_s=109.9

@@ -1,0 +1,98 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=01:00:00
+#PBS -q debug
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N cg-phase0
+#PBS -j oe
+#PBS -o /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/nemotron/chemgraph-integration/logs/phase0.out
+
+# ChemGraph x Aurora inference — PHASE 0 feasibility (co-located on ONE debug node):
+#   1) launch llama.cpp SYCL `llama-server` (gpt-oss-120b MXFP4, best tool-caller) on 127.0.0.1,
+#      1-tile MoE->CPU, --jinja (enables OpenAI tool-calls);
+#   2) run `chemgraph run` against http://127.0.0.1:PORT/v1 with a TOOL-USING query (EMT water opt);
+#   3) capture the transcript + whether tools were actually called.
+# Co-location avoids the no-public-IP/tunnel issue. gpt-oss GGUF (~60 GB) loads fast.
+#
+#   qsub -q debug nemotron/chemgraph-integration/phase0_colocated_debug.pbs
+#   qsub -q debug -v MODEL_ALIAS=gpt-oss-120b,PORT=8080 ...
+
+set -o pipefail
+NEMO=/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/nemotron
+CGI=$NEMO/chemgraph-integration
+GPTOSS=/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/gpt-oss-120b
+BIN=${BIN:-$GPTOSS/build-llamacpp-sycl/build/bin}
+GGUF=${GGUF:-$GPTOSS/models/ggml-org-gpt-oss-120b-GGUF/gpt-oss-120b-MXFP4.gguf}
+CG_VENV=${CG_VENV:-/lus/flare/projects/MatSciAI/xiaoliyan/software/venvs/chemgraph}
+CG_REPO=${CG_REPO:-/lus/flare/projects/MatSciAI/xiaoliyan/workdir/ChemGraph}
+PORT=${PORT:-8080}; CTX=${CTX:-16384}; NThreads=${NThreads:-32}
+MODEL_ALIAS=${MODEL_ALIAS:-gpt-oss-120b}
+QUERY=${QUERY:-"Build water from SMILES O, optimize it with EMT, and report the final energy."}
+mkdir -p "$CGI/logs"
+
+echo "START $(date -Is) host=$(hostname) PHASE0 model=$MODEL_ALIAS port=$PORT"
+[ -e "$GGUF" ] || { echo "ERROR: gpt-oss GGUF not found ($GGUF)"; exit 2; }
+[ -x "$CG_VENV/bin/chemgraph" ] || [ -x "$CG_VENV/bin/python" ] || { echo "ERROR: chemgraph venv missing ($CG_VENV)"; exit 2; }
+
+# ---------- 1) launch llama-server (tool-calling via --jinja) ----------
+module load oneapi/release/2025.3.1
+export ZE_FLAT_DEVICE_HIERARCHY=FLAT ZE_AFFINITY_MASK=0
+export ONEAPI_DEVICE_SELECTOR=level_zero:gpu ZES_ENABLE_SYSMAN=1
+export GGML_SYCL_ENABLE_VMM=0
+
+# --no-mmap is required for the 1-tile MoE->CPU (F4_hbm) recipe on PVC: with mmap + CPU tensor
+# overrides the GPU hits a BCS segfault on first inference (validated in the gpt-oss campaign).
+numactl --physcpubind=1-51,105-155 --membind=2 \
+  "$BIN/llama-server" \
+  -m "$GGUF" \
+  -c "$CTX" -ngl 99 -sm none \
+  -fa on -ncmoe 99 -t "$NThreads" --numa numactl --no-mmap \
+  --jinja --cont-batching --parallel 2 \
+  --alias "$MODEL_ALIAS" \
+  --host 127.0.0.1 --port "$PORT" > "$CGI/logs/llama_server.out" 2>&1 &
+SRV_PID=$!
+
+READY=0
+for _ in $(seq 1 120); do
+  curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && { READY=1; echo "llama-server ready $(date -Is)"; break; }
+  kill -0 "$SRV_PID" 2>/dev/null || { echo "SERVER DIED; tail:"; tail -40 "$CGI/logs/llama_server.out"; break; }
+  sleep 10
+done
+[ "$READY" = 1 ] || { echo "SERVER NOT READY"; tail -60 "$CGI/logs/llama_server.out"; kill "$SRV_PID" 2>/dev/null; exit 4; }
+
+# quick raw tool-call sanity (does the model emit tool_calls at all?)
+echo "=== raw /v1/chat/completions tool-call probe ==="
+curl -s "http://127.0.0.1:$PORT/v1/chat/completions" -H 'Content-Type: application/json' -d "{
+  \"model\":\"$MODEL_ALIAS\",
+  \"messages\":[{\"role\":\"user\",\"content\":\"What is the weather in Paris?\"}],
+  \"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"description\":\"Get weather for a city\",\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"]}}}],
+  \"tool_choice\":\"auto\",\"max_tokens\":128}" | head -c 1200; echo
+
+# ---------- 2) run ChemGraph against the local endpoint ----------
+export VLLM_BASE_URL="http://127.0.0.1:$PORT/v1"
+export OPENAI_API_KEY="dummy"
+export CHEMGRAPH_LOG_DIR="$CGI/cg_logs"
+mkdir -p "$CHEMGRAPH_LOG_DIR"
+# offline for HF/model downloads not needed by EMT; keep proxy OFF on compute node
+unset http_proxy https_proxy
+
+echo "=== ChemGraph run (tool-using EMT query) ==="
+echo "endpoint=$VLLM_BASE_URL model=$MODEL_ALIAS"
+"$CG_VENV/bin/chemgraph" run \
+  --model "$MODEL_ALIAS" \
+  --base-url "$VLLM_BASE_URL" \
+  --workflow single_agent \
+  --output last_message \
+  -vv \
+  -q "$QUERY" 2>&1 | tee "$CGI/logs/chemgraph_run.out"
+echo "CHEMGRAPH_RC=${PIPESTATUS[0]}"
+
+echo "=== tool-call evidence (from cg_logs artifacts) ==="
+ls -la "$CHEMGRAPH_LOG_DIR" 2>/dev/null | head
+find "$CHEMGRAPH_LOG_DIR" -maxdepth 3 -type f 2>/dev/null | head -20
+
+echo "=== shutting down ==="
+kill "$SRV_PID" 2>/dev/null
+echo "DONE $(date -Is)"

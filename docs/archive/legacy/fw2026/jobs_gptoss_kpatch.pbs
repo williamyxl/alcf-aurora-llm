@@ -1,0 +1,12 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=00:59:00
+#PBS -q debug
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N gptoss-kpatch
+#PBS -j oe
+cd /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/fw2026
+# regression: gpt-oss MXFP4 (top-k 4) with patched _moe_C overlay + XPU graph, confirm unchanged + boosted
+KERNEL_OVERLAY=1 XPUGRAPH=1 ./run_serve.sh gptoss_kpatch /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/fw2026/gpt-oss-120b/models/openai-gpt-oss-120b 4 --tp 4 --max-model-len 4096 --mns 128 --kv-gib 20 --nprompts 512

@@ -19,6 +19,7 @@ fails=0; checks=0
 ok()   { checks=$((checks+1)); echo "ok   $1"; }
 bad()  { checks=$((checks+1)); fails=$((fails+1)); echo "FAIL $1"; }
 tracked() { git ls-files "$@" 2>/dev/null | grep -vE '^(sglang|sgl-kernel-xpu)(/|$)'; }
+tracked_live() { tracked "$@" | grep -v '^docs/archive/'; }   # the archive holds historical records (docs/archive/README.md), never run: no path or header rules apply to it
 
 echo "== 1 syntax"
 n=0; b=0
@@ -41,9 +42,9 @@ while IFS= read -r f; do
     case "$r" in *'$'*|*'*'*|*'<'*) continue ;; esac
     [ -e "$r" ] || { bad "$f names a path that does not exist: $r"; miss=$((miss+1)); }
   done < <(grep -vE "^\s*#.*(a|b)\.txt" "$f" | grep -oE "\b(common|gpt-oss-120b|laguna-s-2\.1|nemotron-[a-z0-9.-]+|inkling|beam-1\.0|muse-spark-open|docs)/[A-Za-z0-9_./-]+\.(sh|py|pbs|patch|txt|env|md)\b" | sort -u | grep -vE "/(logs|data)/|env\.local\.sh")
-done < <(tracked '*.sh' '*.pbs')
+done < <(tracked_live '*.sh' '*.pbs')
 [ $miss -eq 0 ] && ok "every repo path named in a script exists"
-hard=$(git grep -lE "/lus/flare/projects/[A-Za-z]+/[a-z]+/workdir" -- '*.sh' '*.pbs' '*.py' ':!sglang' ':!sgl-kernel-xpu' ':!archive' 2>/dev/null | grep -v "^common/env.local.sh.example$")
+hard=$(git grep -lE "/lus/flare/projects/[A-Za-z]+/[a-z]+/workdir" -- '*.sh' '*.pbs' '*.py' ':!sglang' ':!sgl-kernel-xpu' ':!docs/archive' 2>/dev/null | grep -v "^common/env.local.sh.example$")
 if [ -z "$hard" ]; then ok "no hard-coded user paths outside archive/"; else for f in $hard; do bad "hard-coded user path in $f"; done; fi
 
 echo "== 3 models.sh"
@@ -71,7 +72,7 @@ while IFS= read -r f; do
     [ "$pat" = "^#PBS -l walltime=" ] && grep -q "walltime is given on the qsub line" "$f" && continue
     grep -qE "$pat" "$f" || { bad "$f lacks a header matching '$pat'"; b=$((b+1)); }
   done
-done < <(tracked '*.pbs')
+done < <(tracked_live '*.pbs')
 [ $b -eq 0 ] && ok "every PBS file has account, queue, walltime and select"
 
 echo "== 5 tests"

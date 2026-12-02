@@ -1,0 +1,22 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=01:00:00
+#PBS -q debug
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N nemo-dl
+#PBS -j oe
+#PBS -o /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/nemotron/logs/download.out
+
+# Optional batch download of the Nemotron INT4 checkpoint via the compute node.
+# Compute nodes reach the internet only through the ALCF proxy (set in the .sh).
+# NOTE: 293 GB may exceed 1 h on debug for a cold download — prefer running the
+#       .sh directly on a login/UAN node (no walltime limit). This PBS is provided
+#       for convenience / resuming a mostly-complete download.
+set -o pipefail
+cd /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/nemotron
+mkdir -p logs
+export http_proxy=http://proxy.alcf.anl.gov:3128 https_proxy=http://proxy.alcf.anl.gov:3128
+bash download_nemotron_w4a16.sh
+echo "download pbs rc=$?"

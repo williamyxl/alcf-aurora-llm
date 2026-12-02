@@ -1,0 +1,49 @@
+#!/bin/bash -l
+#PBS -l select=4
+#PBS -l place=scatter
+#PBS -l walltime=02:00:00
+#PBS -q capacity
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N cg-4models
+#PBS -j oe
+#PBS -o /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/nemotron/chemgraph-integration/logs/four_models.out
+
+# Run the 4 co-located ChemGraph tests in PARALLEL: one model per node.
+#   node 0 -> gpt-oss-120b     node 1 -> nemotron-3-ultra
+#   node 2 -> inkling          node 3 -> nemotron-4-340b
+# Each node: LLM (llama.cpp full-XPU) on its tile group + ChemGraph science on the free tiles + CPU,
+# exactly as scripts/aurora colocated recipe. Runs the single-node driver via ssh on each node.
+
+set -o pipefail
+ALCF=/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm
+CGI=$ALCF/nemotron/chemgraph-integration
+DRIVER=$CGI/colocated_run.sh          # single-node body (extracted from colocated_test.pbs)
+LOGDIR=$CGI/logs; mkdir -p "$LOGDIR"
+
+mapfile -t NODES < <(sort -u "$PBS_NODEFILE")
+echo "START $(date -Is) job=$PBS_JOBID nodes=${#NODES[@]}"
+printf '  node[%d]=%s\n' 0 "${NODES[0]}" 1 "${NODES[1]}" 2 "${NODES[2]}" 3 "${NODES[3]}"
+
+MODELS=(gpt-oss-120b nemotron-3-ultra inkling nemotron-4-340b)
+
+pids=()
+for i in 0 1 2 3; do
+  node="${NODES[$i]}"; model="${MODELS[$i]}"
+  [ -z "$node" ] && { echo "WARN: no node for $model (need 4 nodes)"; continue; }
+  echo "dispatch $model -> $node"
+  ssh "$node" "MODEL=$model SERVE_CTX=${SERVE_CTX:-16384} PORT=8000 bash $DRIVER" \
+      > "$LOGDIR/four_${model}.out" 2>&1 &
+  pids+=($!)
+done
+
+rc=0
+for p in "${pids[@]}"; do wait "$p" || rc=1; done
+
+echo "=== SUMMARY ==="
+for model in "${MODELS[@]}"; do
+  r=$(grep -aoE "CHEMGRAPH_RC=[0-9]+" "$LOGDIR/four_${model}.out" 2>/dev/null | tail -1)
+  e=$(grep -aoE "potential_energy['\"]?: ?[0-9.]+|converged" "$LOGDIR/four_${model}.out" 2>/dev/null | tail -1)
+  echo "  $model : ${r:-NO_RC}   ${e:-}"
+done
+echo "DONE $(date -Is) overall_rc=$rc"

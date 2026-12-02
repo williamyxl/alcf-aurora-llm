@@ -1,0 +1,11 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=00:59:00
+#PBS -q debug-scaling
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N laguna-fp8-graph
+#PBS -j oe
+cd /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/fw2026
+XPUGRAPH=1 ./run_serve.sh laguna_fp8_graph /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/fw2026/models/poolside-Laguna-S-2.1-FP8 8 --tp 8 --max-model-len 8192 --mns 128 --kv-gib 12

@@ -1,0 +1,56 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 90de869..3d4287d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -230,6 +230,8 @@ message(STATUS "FetchContent base directory: ${FETCHCONTENT_BASE_DIR}")
+ # Set RPATH to $ORIGIN so that the extensions can find their shared libraries
+ # when loaded by Python.
+ set(CMAKE_INSTALL_RPATH "$ORIGIN")
++# AURORA: cmake 4.x + Ninja refuses build->install RPATH relink; build with install RPATH directly.
++set(CMAKE_BUILD_WITH_INSTALL_RPATH ON)
+ 
+ if(VLLM_GPU_LANG STREQUAL "SYCL")
+   #
+@@ -265,6 +267,10 @@ if(VLLM_GPU_LANG STREQUAL "SYCL")
+   # For l0 ops like getMemoryInfo
+   list(APPEND SYCL_FLAGS "-lze_loader")
+   list(APPEND SYCL_FLAGS "-Wno-unused-command-line-argument")
++  # AURORA: 2026 icpx needs modern libstdc++ (system g++ 7.5 lacks <version>).
++  if(DEFINED ENV{GCC_TOOLCHAIN})
++    list(APPEND SYCL_FLAGS "--gcc-toolchain=$ENV{GCC_TOOLCHAIN}")
++  endif()
+ 
+   set(SYCL_COMPILE_FLAGS ${SYCL_FLAGS})
+   set(SYCL_COMPILE_FLAGS ${SYCL_COMPILE_FLAGS} "-O3" "-DNDEBUG")
+diff --git a/csrc/utils/mem_info.cpp b/csrc/utils/mem_info.cpp
+index d9fe047..f48eea0 100644
+--- a/csrc/utils/mem_info.cpp
++++ b/csrc/utils/mem_info.cpp
+@@ -3,6 +3,7 @@
+ #include <sycl/sycl.hpp>
+ 
+ #include <iostream>
++#include <limits>
+ 
+ size_t getTotalMemory(ze_device_handle_t& device) {
+   uint32_t memoryCount = 0;
+@@ -23,6 +24,9 @@ size_t getTotalMemory(ze_device_handle_t& device) {
+ }
+ 
+ size_t getUsableMemory(ze_device_handle_t& device) {
++  // Aurora oneAPI 2025.3 Level Zero headers lack
++  // ZE_STRUCTURE_TYPE_DEVICE_USABLEMEM_SIZE_EXT_PROPERTIES. Fall back to total.
++#if defined(ZE_STRUCTURE_TYPE_DEVICE_USABLEMEM_SIZE_EXT_PROPERTIES)
+   ze_device_properties_t deviceProperties{};
+   ze_device_usablemem_size_ext_properties_t usableMemProps{};
+ 
+@@ -32,6 +36,9 @@ size_t getUsableMemory(ze_device_handle_t& device) {
+ 
+   zeDeviceGetProperties(device, &deviceProperties);
+   return usableMemProps.currUsableMemSize;
++#else
++  return getTotalMemory(device);
++#endif
+ }
+ 
+ std::tuple<int64_t, int64_t> getMemoryInfo(int64_t device_index) {

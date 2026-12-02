@@ -1,0 +1,50 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=00:59:00
+#PBS -q debug-scaling
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N gptoss-boost
+#PBS -j oe
+# Perf-boost probes on LOCAL gpt-oss MXFP4 weights (no download):
+#  A) XPU graph enabled (VLLM_XPU_ENABLE_XPU_GRAPH=1, no enforce-eager) single TP4 vs eager 26.3
+#  B) 6x TP2 data-parallel (12 tiles) vs 3x TP4 baseline 6849
+set -o pipefail
+R=/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm; D=$R/fw2026
+MODEL=$R/gpt-oss-120b/models/openai-gpt-oss-120b
+module use /soft/modulefiles; module load frameworks/2026.1.0
+FWPY=/opt/aurora/26.181.0/frameworks/aurora_frameworks-2026.1.0/bin/python
+export HF_HUB_OFFLINE=1 TMPDIR=/tmp ZE_FLAT_DEVICE_HIERARCHY=FLAT
+mkdir -p $D/logs
+echo "host=$(hostname) $(date -Is)"
+
+echo "=== A: XPU graph single TP4 (no eager) ==="
+( export ZE_AFFINITY_MASK=0,1,2,3 VLLM_XPU_ENABLE_XPU_GRAPH=1 TRITON_CACHE_DIR=/tmp/tcA_$PBS_JOBID SYCL_CACHE_DIR=/tmp/scA_$PBS_JOBID
+  mkdir -p $TRITON_CACHE_DIR $SYCL_CACHE_DIR
+  $FWPY $D/vllm_bench2.py --model $MODEL --tp 4 --max-model-len 4096 --max-num-seqs 1 --gpu-mem-util 0.85 \
+    --kv-cache-memory-gib 8 --max-tokens 128 --no-enforce-eager --tag gptoss_xpugraph ) > $D/logs/boost_xpugraph.out 2>&1
+echo "A rc=$?"; grep -h "PERF_JSON=" $D/logs/boost_xpugraph.out || grep -nE "Error|Traceback|XPU Graph" $D/logs/boost_xpugraph.out | head -4
+
+echo "=== B: 6x TP2 data-parallel (12 tiles) ==="
+pids=()
+for r in 0 1 2 3 4 5; do
+  lo=$((r*2)); mask="$lo,$((lo+1))"
+  ( export ZE_AFFINITY_MASK=$mask TRITON_CACHE_DIR=/tmp/tcB_${PBS_JOBID}_$r SYCL_CACHE_DIR=/tmp/scB_${PBS_JOBID}_$r
+    mkdir -p $TRITON_CACHE_DIR $SYCL_CACHE_DIR
+    $FWPY $D/vllm_concurrency.py --model $MODEL --tp 2 --max-model-len 4096 --max-num-seqs 128 --num-prompts 512 \
+      --max-tokens 128 --gpu-mem-util 0.85 --kv-cache-memory-gib 20 --tag boost_tp2dp_r$r > $D/logs/boost_tp2dp_r$r.out 2>&1 ) &
+  pids+=($!); sleep 20
+done
+for p in "${pids[@]}"; do wait $p; done
+grep -h CONC_JSON= $D/logs/boost_tp2dp_r*.out
+$FWPY - $D <<'PY'
+import sys,glob,json
+t=q=0;n=0
+for f in glob.glob(sys.argv[1]+"/logs/boost_tp2dp_r*.out"):
+  for l in open(f,errors="ignore"):
+    if l.startswith("CONC_JSON="):
+      d=json.loads(l.split("=",1)[1]);t+=d["agg_output_tok_s"];q+=d["req_per_s"];n+=1
+print(f"NODE_AGGREGATE_6xTP2 replicas={n} sum_tok_s={t:.1f} sum_req_s={q:.2f}")
+PY
+echo "DONE $(date -Is)"

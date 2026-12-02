@@ -1,0 +1,20 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=00:15:00
+#PBS -q debug-scaling
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N harmony-proxy
+#PBS -j oe
+#PBS -o /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/nemotron/chemgraph-integration/logs/harmony_proxy.out
+set -o pipefail
+module use /opt/aurora/26.26.0/frameworks/modulefiles; module load frameworks
+FWPY=/opt/aurora/26.26.0/frameworks/aurora_frameworks-2025.3.1/bin/python
+export http_proxy="http://proxy.alcf.anl.gov:3128" https_proxy="http://proxy.alcf.anl.gov:3128" ftp_proxy="http://proxy.alcf.anl.gov:3128"
+export no_proxy="127.0.0.1,localhost" NO_PROXY="127.0.0.1,localhost"
+CACHE=/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/gpt-oss-120b/.tiktoken_cache
+rm -rf "$CACHE"/*; export TIKTOKEN_RS_CACHE_DIR="$CACHE"; mkdir -p "$CACHE"
+echo "host=$(hostname) testing harmony vocab download via proxy (cache cleared)"
+$FWPY -c "import openai_harmony as oh; oh.load_harmony_encoding(oh.HarmonyEncodingName.HARMONY_GPT_OSS); print('HARMONY_OK')" 2>&1 | tail -5
+echo "cache after:"; ls -la "$CACHE"

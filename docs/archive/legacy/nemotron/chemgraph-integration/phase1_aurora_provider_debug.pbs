@@ -1,0 +1,84 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=01:00:00
+#PBS -q debug
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N cg-phase1
+#PBS -j oe
+#PBS -o /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/nemotron/chemgraph-integration/logs/phase1.out
+
+# ChemGraph x Aurora — PHASE 1 verification (first-class `aurora:` provider + calc-error fix):
+#   1) launch llama.cpp SYCL llama-server (gpt-oss-120b, alias=gpt-oss-120b, --jinja) on 127.0.0.1;
+#   2) run `chemgraph run --model aurora:gpt-oss-120b` (uses the new provider dispatch + AURORA_BASE_URL);
+#   3) confirm the agent completes the EMT optimization (improved calculator_type error unblocks it).
+#
+#   qsub -q debug nemotron/chemgraph-integration/phase1_aurora_provider_debug.pbs
+
+set -o pipefail
+NEMO=/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/nemotron
+CGI=$NEMO/chemgraph-integration
+GPTOSS=/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/gpt-oss-120b
+BIN=${BIN:-$GPTOSS/build-llamacpp-sycl/build/bin}
+GGUF=${GGUF:-$GPTOSS/models/ggml-org-gpt-oss-120b-GGUF/gpt-oss-120b-MXFP4.gguf}
+CG_VENV=${CG_VENV:-/lus/flare/projects/MatSciAI/xiaoliyan/software/venvs/chemgraph}
+CG_REPO=${CG_REPO:-/lus/flare/projects/MatSciAI/xiaoliyan/workdir/ChemGraph}
+PORT=${PORT:-8080}; CTX=${CTX:-16384}; NThreads=${NThreads:-32}
+SERVED=${SERVED:-gpt-oss-120b}
+QUERY=${QUERY:-"Build water from SMILES O, optimize it with EMT, and report the final energy."}
+mkdir -p "$CGI/logs"
+
+echo "START $(date -Is) host=$(hostname) PHASE1 aurora-provider model=aurora:$SERVED"
+[ -e "$GGUF" ] || { echo "ERROR: gpt-oss GGUF not found ($GGUF)"; exit 2; }
+
+# Ensure the venv checkout is on the branch with both changes (aurora provider + calc-error fix).
+echo "=== chemgraph git branch: $(git -C "$CG_REPO" branch --show-current 2>/dev/null) ==="
+
+module load oneapi/release/2025.3.1
+export ZE_FLAT_DEVICE_HIERARCHY=FLAT ZE_AFFINITY_MASK=0
+export ONEAPI_DEVICE_SELECTOR=level_zero:gpu ZES_ENABLE_SYSMAN=1
+export GGML_SYCL_ENABLE_VMM=0
+
+numactl --physcpubind=1-51,105-155 --membind=2 \
+  "$BIN/llama-server" \
+  -m "$GGUF" \
+  -c "$CTX" -ngl 99 -sm none \
+  -fa on -ncmoe 99 -t "$NThreads" --numa numactl --no-mmap \
+  --jinja --cont-batching --parallel 2 \
+  --alias "$SERVED" \
+  --host 127.0.0.1 --port "$PORT" > "$CGI/logs/phase1_llama_server.out" 2>&1 &
+SRV_PID=$!
+
+READY=0
+for _ in $(seq 1 120); do
+  curl -sf "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && { READY=1; echo "llama-server ready $(date -Is)"; break; }
+  kill -0 "$SRV_PID" 2>/dev/null || { echo "SERVER DIED; tail:"; tail -40 "$CGI/logs/phase1_llama_server.out"; break; }
+  sleep 10
+done
+[ "$READY" = 1 ] || { echo "SERVER NOT READY"; tail -60 "$CGI/logs/phase1_llama_server.out"; kill "$SRV_PID" 2>/dev/null; exit 4; }
+
+# Exercise the new provider: aurora: prefix + AURORA_BASE_URL (no --base-url needed).
+export AURORA_BASE_URL="http://127.0.0.1:$PORT/v1"
+export CHEMGRAPH_LOG_DIR="$CGI/cg_logs_phase1"
+mkdir -p "$CHEMGRAPH_LOG_DIR"
+unset http_proxy https_proxy
+
+echo "=== ChemGraph run via aurora: provider (AURORA_BASE_URL=$AURORA_BASE_URL) ==="
+"$CG_VENV/bin/chemgraph" run \
+  --model "aurora:$SERVED" \
+  --workflow single_agent \
+  --output last_message \
+  -v \
+  -q "$QUERY" 2>&1 | tee "$CGI/logs/phase1_chemgraph_run.out"
+echo "CHEMGRAPH_RC=${PIPESTATUS[0]}"
+
+echo "=== artifacts (expect water.xyz + optimization result json) ==="
+find "$CHEMGRAPH_LOG_DIR" -maxdepth 3 -type f 2>/dev/null | head -20
+echo "=== energy / opt evidence in transcript ==="
+grep -aiE "run_ase|final energy|energy|converged|water_opt|EMTCalc|calculator_type|accepted values" \
+  "$CGI/logs/phase1_chemgraph_run.out" 2>/dev/null | tail -15
+
+echo "=== shutting down ==="
+kill "$SRV_PID" 2>/dev/null
+echo "DONE $(date -Is)"

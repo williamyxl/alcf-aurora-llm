@@ -4,6 +4,7 @@ import asyncio, http.client, json, os, socket, subprocess, sys, threading, time,
 
 HERE = os.path.dirname(os.path.abspath(__file__)); LB = os.path.join(HERE, "..", "lb.py")
 fails = []
+LIVE = []                                   # every balancer started here, stopped at exit even when a check raises
 def chk(name, got, want):
     ok = got == want
     print(("PASS " if ok else "FAIL ") + name + ("" if ok else f": got {got!r} want {want!r}"), flush=True)
@@ -56,6 +57,7 @@ def free_ports(n):
 def start_lb(port, backs, *args):
     p = subprocess.Popen([sys.executable, LB, "--host", "127.0.0.1", "--port", str(port), "--backends"] + [f"http://127.0.0.1:{b}" for b in backs] + list(args),
                          stdout=open("/tmp/lb_test.out", "w"), stderr=subprocess.STDOUT)
+    LIVE.append(p)
     for _ in range(50):
         try: socket.create_connection(("127.0.0.1", port), 0.2).close(); break
         except OSError: time.sleep(0.1)
@@ -169,5 +171,16 @@ def main():
     ports = [json.loads(post(lp, chat(k))[1])["port"] for k in range(4)]; chk("traffic goes only to the live backend", set(ports), {bp[0]}); lb.terminate(); lb.wait()
     print("\nRESULT:", "ALL PASS" if not fails else f"{len(fails)} FAIL: {fails}"); return 1 if fails else 0
 
+def cleanup():
+    for p in LIVE:
+        try:
+            if p.poll() is None: p.terminate(); p.wait(timeout=5)
+        except Exception:
+            try: p.kill()
+            except Exception: pass
+
 if __name__ == "__main__":
-    sys.exit(main())
+    import atexit; atexit.register(cleanup)
+    try: rc = main()
+    finally: cleanup()
+    sys.exit(rc)

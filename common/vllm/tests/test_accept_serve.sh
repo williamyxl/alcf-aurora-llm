@@ -10,7 +10,8 @@ cp common/serve/chat_check.py common/serve/bench_client.py common/serve/lb.py co
 cat > $R/common/vllm/serve_api.sh <<SA
 #!/usr/bin/env bash
 source "\$REPO/common/env.sh"
-P=(); for i in 0 1 2 3 4 5; do python3 "\$REPO/common/serve/mock_openai_server.py" \$((\${BASE_PORT}+i)) & P+=(\$!); done
+MOCK=mock_openai_server.py
+P=(); for i in 0 1 2 3 4 5; do python3 "\$REPO/common/serve/\$MOCK" \$((\${BASE_PORT}+i)) & P+=(\$!); done
 sleep 1
 python3 "\$REPO/common/serve/lb.py" --host 127.0.0.1 --port \${LB_PORT} --backends \$(for i in 0 1 2 3 4 5; do printf 'http://127.0.0.1:%s ' \$((\${BASE_PORT}+i)); done) --policy rr & P+=(\$!)
 trap 'kill \${P[@]} 2>/dev/null' EXIT; sleep 1

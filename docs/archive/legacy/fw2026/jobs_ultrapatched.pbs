@@ -1,0 +1,12 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=00:59:00
+#PBS -q debug-scaling
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N ultra-patched
+#PBS -j oe
+cd /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/fw2026
+# Nemotron-3-Ultra INT4 TP8 with patched _moe_C (top-k 22). Needs overlay/kernels from build-moe job.
+KERNEL_OVERLAY=1 XPUGRAPH=0 ./run_serve.sh ultra_patched /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/fw2026/models/Nemotron-3-Ultra-550B-w4a16 8 --tp 8 --max-model-len 4096 --mns 64 --kv-gib 8 --eager --nprompts 128

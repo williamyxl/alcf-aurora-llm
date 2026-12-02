@@ -1,0 +1,63 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=00:59:00
+#PBS -q debug-scaling
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N gptoss-fw26
+#PBS -j oe
+
+# gpt-oss-120b re-benchmark on frameworks/2026.1.0 (vllm 0.26.1 / torch 2.13).
+# Stage 1: single stream TP=4 (compare 31.9 tok/s with fw 2025.3.1).
+# Stage 2: 3 x TP=4 data-parallel concurrency (compare ~4565 tok/s, 36 req/s).
+set -o pipefail
+D=/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/fw2026
+MODEL=${MODEL:-/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/gpt-oss-120b/models/openai-gpt-oss-120b}
+MML=${MML:-4096}; MNS=${MNS:-128}; KVGIB=${KVGIB:-20}; NPROMPTS=${NPROMPTS:-512}; MAXTOK=${MAXTOK:-128}
+DO_CONC=${DO_CONC:-1}
+module use /soft/modulefiles
+module load frameworks/2026.1.0
+FWPY=/opt/aurora/26.181.0/frameworks/aurora_frameworks-2026.1.0/bin/python
+export HF_HUB_OFFLINE=1 TMPDIR=/tmp
+export ZE_FLAT_DEVICE_HIERARCHY=FLAT
+mkdir -p $D/logs
+echo "host=$(hostname) date=$(date -Is)"
+$FWPY -c "import vllm,torch;print('vllm',vllm.__version__,'torch',torch.__version__,'xpu',torch.xpu.device_count())"
+
+echo "=== STAGE 1: single stream TP=4 ==="
+JT=${PBS_JOBID}_s1
+export ZE_AFFINITY_MASK=0,1,2,3 TRITON_CACHE_DIR=/tmp/triton_$JT SYCL_CACHE_DIR=/tmp/sycl_$JT
+mkdir -p $TRITON_CACHE_DIR $SYCL_CACHE_DIR
+$FWPY $D/vllm_bench2.py --model $MODEL --tp 4 --max-model-len $MML --max-num-seqs 1 \
+  --gpu-mem-util 0.85 --kv-cache-memory-gib 8 --max-tokens $MAXTOK --enforce-eager --tag fw26_gptoss_tp4 \
+  > $D/logs/gptoss_single.out 2>&1
+rc=$?; echo "stage1 rc=$rc"; grep -h PERF_JSON= $D/logs/gptoss_single.out
+if [ $rc -ne 0 ] || [ "$DO_CONC" != 1 ]; then echo "skipping stage 2"; tail -40 $D/logs/gptoss_single.out; exit $rc; fi
+
+echo "=== STAGE 2: 3 x TP=4 concurrency ==="
+pids=()
+for r in 0 1 2; do
+  lo=$((r*4)); mask="$lo,$((lo+1)),$((lo+2)),$((lo+3))"
+  (
+    export ZE_AFFINITY_MASK=$mask TRITON_CACHE_DIR=/tmp/triton_${PBS_JOBID}_r$r SYCL_CACHE_DIR=/tmp/sycl_${PBS_JOBID}_r$r
+    mkdir -p $TRITON_CACHE_DIR $SYCL_CACHE_DIR
+    $FWPY $D/vllm_concurrency.py --model $MODEL --tp 4 --max-model-len $MML --max-num-seqs $MNS \
+      --num-prompts $NPROMPTS --max-tokens $MAXTOK --gpu-mem-util 0.85 --kv-cache-memory-gib $KVGIB \
+      --tag fw26_conc_r$r > $D/logs/gptoss_conc_r$r.out 2>&1
+    echo "[replica $r] rc=$?"
+  ) &
+  pids+=($!); sleep 20
+done
+for p in "${pids[@]}"; do wait $p; done
+grep -h CONC_JSON= $D/logs/gptoss_conc_r*.out
+$FWPY - $D <<'PY'
+import sys,glob,json
+t=q=0;n=0
+for f in glob.glob(sys.argv[1]+"/logs/gptoss_conc_r*.out"):
+    for l in open(f,errors="ignore"):
+        if l.startswith("CONC_JSON="):
+            d=json.loads(l.split("=",1)[1]);t+=d["agg_output_tok_s"];q+=d["req_per_s"];n+=1
+print(f"NODE_AGGREGATE replicas={n} sum_output_tok_s={t:.1f} sum_req_s={q:.2f}")
+PY
+echo "DONE $(date -Is)"

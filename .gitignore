@@ -25,7 +25,6 @@
 # --- never track, wherever they appear ---
 data/
 logs/
-_legacy/
 STOP
 ENDPOINT.txt
 common/env.local.sh
@@ -46,3 +45,5 @@ __pycache__/
 .tiktoken_cache/
 checkpoints/
 cursor-*.md
+# GPU job core dumps (several GB each)
+core.*

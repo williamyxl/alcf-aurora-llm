@@ -1,0 +1,13 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=00:59:00
+#PBS -q debug
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -N archtest
+#PBS -j oe
+cd /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/fw2026
+# Dummy weights, reduced layers: tests model class build + MoE/attention kernels on XPU with overlay transformers 5.23 + Beam shim.
+OVERLAY=1 ./run_serve.sh beam_dummy /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/fw2026/models/reflection-Beam-1.0-501B-A23B-bf16 8 --tp 8 --max-model-len 4096 --mns 64 --nprompts 128 --kv-gib 6 --load-format dummy --hf-overrides @/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/fw2026/overlay/beam_6l.json --no-chat
+OVERLAY=1 ./run_serve.sh muse_dummy /lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/fw2026/models/Muse-Spark-Open-816B-A42B-bf16 8 --tp 8 --max-model-len 4096 --mns 64 --nprompts 128 --kv-gib 6 --load-format dummy --hf-overrides @/lus/flare/projects/MatSciAI/xiaoliyan/workdir/alcf-aurora-llm/fw2026/overlay/muse_4l.json --no-chat
