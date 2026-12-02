@@ -75,7 +75,7 @@ done < <(tracked '*.pbs')
 [ $b -eq 0 ] && ok "every PBS file has account, queue, walltime and select"
 
 echo "== 5 tests"
-for t in common/vllm/tests/test_engines.sh common/vllm/tests/test_serve_api.sh; do
+for t in common/vllm/tests/test_engines.sh common/vllm/tests/test_serve_api.sh $( [ $FAST -eq 0 ] && echo common/vllm/tests/test_accept_serve.sh ); do
   [ -f "$t" ] || continue
   out=$(bash "$t" 2>&1); np=$(grep -c '^PASS' <<<"$out"); nf=$(grep -c '^FAIL' <<<"$out")
   if [ "$nf" -eq 0 ] && [ "$np" -gt 0 ]; then ok "$t: $np pass"; else bad "$t: $nf failed ($(grep '^FAIL' <<<"$out" | head -2 | tr '\n' ';'))"; fi
@@ -84,6 +84,9 @@ if [ $FAST -eq 0 ]; then
   if [ -f common/serve/tests/test_lb.py ]; then
     out=$(timeout 280 python3 common/serve/tests/test_lb.py 2>&1); nf=$(grep -c '^FAIL' <<<"$out"); np=$(grep -c '^PASS' <<<"$out")
     if [ "$nf" -eq 0 ] && [ "$np" -gt 0 ]; then ok "load balancer mock tests: $np pass"; else bad "load balancer mock tests: $nf failed ($(grep '^FAIL' <<<"$out" | head -2 | tr '\n' ';'))"; fi
+  fi
+  if [ -f common/tools/tests_tools.py ]; then
+    out=$(timeout 60 python3 common/tools/tests_tools.py 2>&1); if grep -q "ALL PASS" <<<"$out"; then ok "table tools: $(grep -c '^PASS' <<<"$out") pass"; else bad "table tools test: $(grep '^FAIL' <<<"$out" | head -2 | tr '\n' ';')"; fi
   fi
   if [ -f common/serve/tests/test_session_bench.py ]; then
     out=$(timeout 120 python3 common/serve/tests/test_session_bench.py 2>&1); if grep -q "ALL PASS" <<<"$out"; then ok "session client smoke test"; else bad "session client smoke test: $(tail -2 <<<"$out" | tr '\n' ' ')"; fi

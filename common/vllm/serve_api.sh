@@ -14,7 +14,8 @@
 #   PREFIX_CACHING=1          turn prefix caching on explicitly (off by default for hybrid Mamba models in vLLM)
 #   SPEC='{"method":...}'     speculative decoding (drafters are opt-in; none by default)
 # Other knobs: NREP TPE LAYOUT (e.g. "4 4 2 2") MML MNS KVGIB MEMUTIL LB_PORT BASE_PORT STAGGER EXTRA_ARGS LONG_TOKENS LONG_BACKENDS STOP file.
-# Writes $LOGS/ENDPOINT.txt with the endpoint URL.
+# Writes the endpoint URL to $LOGS/ENDPOINT.txt (ENDPOINT_FILE=<path> to use another file, LB_LOG=<path> for the balancer log): two jobs that run at the same
+# time in one repository must not share them.
 set -o pipefail
 REPO="${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 source "$REPO/common/env.sh"; source "$REPO/common/vllm/engines.sh"
@@ -47,7 +48,7 @@ fi
 [ -n "${SPEC:-}" ] && EXTRA_ARGS="$EXTRA_ARGS --speculative-config $SPEC"
 export MODEL SERVED MML MNS MEMUTIL KVGIB EAGER BATCHED PREFIX_CACHING EXTRA_ARGS STAGGER
 export NREP TPE; [ -n "${LAYOUT:-}" ] && export LAYOUT
-export BASE_PORT LOGDIR="$LOGS" TAG=api
+export BASE_PORT LOGDIR="$LOGS" TAG=${TAG:-api}
 
 vllm_env; vllm_overlays
 export TIKTOKEN_RS_CACHE_DIR=${TIKTOKEN_RS_CACHE_DIR:-$DATA/tiktoken/.tiktoken_cache}
@@ -61,7 +62,8 @@ echo "$(date -Is) all engines ready after ${ENG_READY_S}s"
 
 LBARGS="--policy $POLICY --sticky-load-factor ${STICKY_LOAD_FACTOR:-1.5}"
 [ "$POLICY" = length ] && LBARGS="$LBARGS --long-tokens ${LONG_TOKENS:-1500} --long-backends ${LONG_BACKENDS:?POLICY=length needs LONG_BACKENDS (comma list of engine indices)} --sticky-in-pool"
-"$FWPY" "$REPO/common/serve/lb.py" --host 0.0.0.0 --port "$LB_PORT" --backends "${ENG_URLS[@]}" $LBARGS > "$LOGS/api_lb.out" 2>&1 &
+"$FWPY" "$REPO/common/serve/lb.py" --host 0.0.0.0 --port "$LB_PORT" --backends "${ENG_URLS[@]}" $LBARGS > "${LB_LOG:-$LOGS/api_lb.out}" 2>&1 &
 LB=$!; sleep 3
-write_endpoint "$LOGS/ENDPOINT.txt" "$LB_PORT" "$SERVED"; cat "$LOGS/ENDPOINT.txt"
+EP=${ENDPOINT_FILE:-$LOGS/ENDPOINT.txt}
+write_endpoint "$EP" "$LB_PORT" "$SERVED"; cat "$EP"
 wait "${ENG_PIDS[@]}"

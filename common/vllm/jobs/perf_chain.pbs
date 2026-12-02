@@ -7,11 +7,11 @@
 #PBS -j oe
 # Several TP8 variants back to back in ONE capacity job (the weights stay in the page cache, so later loads are fast).
 # The walltime is given on the qsub line (below), because it depends on how many variants are chained.
-# qsub -N ch-x -l walltime=03:00:00 -v REPO=$PWD,KEY=<models.sh key>,VLIST=common/vllm/sweeps/<first>.txt+common/vllm/sweeps/<second>.txt,KVGIB_OVERRIDE=4,TAGP=sw_x[,BENCH_ARGS=--natural+--quick] common/vllm/jobs/perf_chain.pbs
+# qsub -N ch-x -l walltime=03:00:00 -v REPO=$PWD,KEY=<models.sh key>,VLIST=common/vllm/sweeps/<first>.txt+common/vllm/sweeps/<second>.txt,KVGIB_OVERRIDE=4,TAGP=sw_x[,BENCH_ARGS=--natural+--quick,SESSION_ARGS=--sessions+16+--turns+4+--ctx-tokens+3000,SKIP_PERF=1] common/vllm/jobs/perf_chain.pbs
 cd "${REPO:?}"; source common/env.sh; source common/vllm/models.sh
 cfg "${KEY:?}" || exit 2
 [ "$OVERLAY_KERNELS" != 0 ] && export OVERLAY_KERNELS
-export MODEL SERVED KVGIB="${KVGIB_OVERRIDE:-$KVGIB}" MEMUTIL BENCH_ARGS="${BENCH_ARGS//+/ }" LOAD_TIMEOUT=${LOAD_TIMEOUT:-3300} MML=${MML:-32768}
+export MODEL SERVED KVGIB="${KVGIB_OVERRIDE:-$KVGIB}" MEMUTIL BENCH_ARGS="${BENCH_ARGS//+/ }" SESSION_ARGS="${SESSION_ARGS//+/ }" SKIP_PERF LOAD_TIMEOUT=${LOAD_TIMEOUT:-3300} MML=${MML:-32768}
 i=0; for v in $(echo "$VLIST" | tr '+' ' '); do
   i=$((i+1)); export VARIANTS="$REPO/${v#$REPO/}" TAG="${TAGP:-sw_chain}_$i"
   echo "=== chain $i: $v $(date -Is)"; common/vllm/perf_sweep.sh; pkill -u "$USER" -f "vllm serve" 2>/dev/null; sleep 30

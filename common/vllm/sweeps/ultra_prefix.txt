@@ -1,0 +1,2 @@
+# Nemotron-3-Ultra INT4, TP8, graph + 4096 batched tokens / 8 seqs (the limits this model needs): prefix caching off
+pc_off | 0 | 8 | VLLM_XPU_ENABLE_XPU_GRAPH=1 | --trust-remote-code --max-num-seqs 8 --max-num-batched-tokens 4096 --reasoning-parser nemotron_v3

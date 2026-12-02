@@ -1,0 +1,12 @@
+#!/bin/bash -l
+#PBS -l select=1
+#PBS -l place=scatter
+#PBS -l walltime=00:59:00
+#PBS -q debug
+#PBS -A MatSciAI
+#PBS -l filesystems=flare
+#PBS -j oe
+# Eager vs graph (+ the key's batch size), each twice, per engine, for one or more model keys in ONE job (about 15 min per TP2 model).
+#   qsub -N gc-x -v REPO=$PWD,KEYS=granite-4.2-30b+olmo-3.1-32b-think+trinity-mini common/vllm/jobs/graph_check.pbs
+cd "${REPO:?}"; source common/env.sh
+ONLY="$(echo "${ONLY:-}" | tr '+' ' ')" SUFFIX="${SUFFIX:-}" BENCH_ARGS="$(echo "${BENCH_ARGS:---natural --lens 128 4096 --conc 1 16 64 --reps 2}" | tr '+' ' ')" KEYS="$(echo "${KEYS:?}" | tr '+' ' ')" PER_KEY_S="${PER_KEY_S:-1100}" common/vllm/graph_check.sh

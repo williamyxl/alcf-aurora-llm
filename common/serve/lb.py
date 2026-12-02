@@ -161,7 +161,17 @@ async def handle(reader, writer, lb, opt):
         try:
             req = await read_request(reader, writer, opt.max_body_mb * 1048576)
         except TooLarge:
-            writer.write(error_response(413, "Payload Too Large", "request body too large")); await writer.drain(); writer.close(); return
+            writer.write(error_response(413, "Payload Too Large", "request body too large")); await writer.drain()
+            # discard what the client is still sending (bounded), so it can read the 413 instead of seeing a connection reset (RFC 7230 section 6.6)
+            try:
+                budget = 4 * opt.max_body_mb * 1048576
+                while budget > 0:
+                    chunk = await asyncio.wait_for(reader.read(65536), 1.0)
+                    if not chunk: break
+                    budget -= len(chunk)
+            except Exception:
+                pass
+            writer.close(); return
         if req is None:
             writer.close(); return
         method, path, hdrs, body = req

@@ -19,21 +19,21 @@ Size is the checkpoint on disk. Serve key = key in `common/vllm/models.sh`; `*-f
 | Gemma 4 31B QAT w4a16 | Google | dense, INT4 | 23 GB | `gemma-4-31b-qat-w4a16` | 12 x TP1 | |
 | Gemma 4 26B-A4B | Google | MoE | 52 GB | `gemma-4-26b-a4b` | 6 x TP2 | |
 | Gemma 4 12B | Google | dense | 24 GB | - | - | downloaded, not served |
-| Granite 4.2-30b | IBM | dense | 59 GB | `granite-4.2-30b` | 6 x TP2 | use `--reasoning-parser nemotron_v3` |
+| Granite 4.2-30b | IBM | dense | 59 GB | `granite-4.2-30b` | 6 x TP2 | use `--reasoning-parser nemotron_v3`; eager by default (the XPU graph is 0.89x, section 4.14) |
 | Granite 4.2-8b | IBM | dense | 18 GB | - | - | downloaded, not served |
-| Granite 4.0-h-small | IBM | hybrid Mamba2 + MoE, 32B | 64 GB | `granite-4.0-h-small` | 6 x TP2 | |
-| Olmo 3.1 32B Think / Instruct | Ai2 | dense | 65 GB each | `olmo-3.1-32b-think`, `olmo-3.1-32b-instruct` | 6 x TP2 | |
+| Granite 4.0-h-small | IBM | hybrid Mamba2 + MoE, 32B | 64 GB | `granite-4.0-h-small` | 6 x TP2; graph gives 2.2x decode (section 4.14) |
+| Olmo 3.1 32B Think / Instruct | Ai2 | dense | 65 GB each | `olmo-3.1-32b-think`, `olmo-3.1-32b-instruct` | 6 x TP2 | eager by default (the XPU graph is 0.81x / 0.87x, section 4.14) |
 | Laguna XS 2.1 | Poolside | 33B MoE, 256 experts top-8 | 67 GB | `laguna-xs-2.1`, `laguna-xs-2.1-fast` | 6 x TP2 | DFlash drafter (`drafters/laguna-xs-2.1-dflash`) works |
 | Laguna S 2.1 | Poolside | MoE, 256 experts top-10 | 219 GB BF16, 100 GB INT4 | `laguna-s-2.1`, `laguna-s-2.1-int4` | 1 x TP8 / 3 x TP4 | DFlash drafter works; see `laguna-s-2.1/` |
 | Laguna M.1 | Poolside | 225B-A23B MoE, top-16 | 452 GB BF16 | - | - | downloaded; BF16 leaves about 7 GB per tile at TP8, so it needs an INT4 quantisation first |
-| Trinity-Mini | Arcee | 26B MoE, 128 experts top-8 | 52 GB | `trinity-mini` | 6 x TP2 | |
-| Trinity-Large-Thinking W4A16 | Arcee | 398B-A13B MoE | 213 GB | `trinity-large-w4a16` | 1 x TP8 | tool parser must be `qwen3_coder` |
+| Trinity-Mini | Arcee | 26B MoE, 128 experts top-8 | 52 GB | `trinity-mini` | 6 x TP2; graph gives 2.7x decode (section 4.14) |
+| Trinity-Large-Thinking W4A16 | Arcee | 398B-A13B MoE | 213 GB | `trinity-large-w4a16` | 1 x TP8 | tool parser must be `qwen3_coder`; graph gives 2.6x decode; the `qwen3_coder` tool parser passes the check |
 | Nemotron-3-Nano 30B-A3B | NVIDIA | hybrid Mamba2 + MoE, top-6 | 63 GB | `nemotron-3-nano` | 6 x TP2 | prefix caching is off by default: pass `--enable-prefix-caching` (64% hit rate on multi-turn sessions); `--kv-offloading-size` works |
-| Nemotron-3.5-Lightning 30B-A3B | NVIDIA | hybrid, top-6 | 66 GB | `nemotron-3.5-lightning` | 6 x TP2 | |
-| Nemotron-3-Super 120B-A12B | NVIDIA | hybrid, 512 experts top-22 | 247 GB | `nemotron-3-super` | 1 x TP8 | needs `OVERLAY_KERNELS=1`; built-in MTP head usable as a drafter; folder `nemotron-3-super/` |
-| Nemotron-3.5 Super VL 120B-A12B | NVIDIA | hybrid + vision/audio, top-22 | 249 GB | `nemotron-3.5-super-vl` | 1 x TP8 | architecture override and `OVERLAY_KERNELS=1`; text use; folder `nemotron-3-5-super-vl/` |
-| Nemotron-3.5-Bolt-74B-A9B | NVIDIA | pruned hybrid, top-k 9, 240-496 experts per layer | 150 GB | `nemotron-3-5-bolt-74b` | 3 x TP4 | needs `OVERLAY_KERNELS=9`; folder `nemotron-3-5-bolt-74b/` |
-| Nemotron-3-Ultra 550B-A55B INT4 | NVIDIA | hybrid, 512 experts top-22 | 273 GB | `nemotron-3-ultra-int4` | 1 x TP8 | `OVERLAY_KERNELS=1`; graph and MTP head work with `--max-num-batched-tokens 4096 --max-num-seqs 8`; also llama.cpp UD-IQ2_M; folder `nemotron-3-ultra/` |
+| Nemotron-3.5-Lightning 30B-A3B | NVIDIA | hybrid, top-6 | 66 GB | `nemotron-3.5-lightning` | 6 x TP2; graph gives 3.1x decode (section 4.14) |
+| Nemotron-3-Super 120B-A12B | NVIDIA | hybrid, 512 experts top-22 | 247 GB | `nemotron-3-super` | 1 x TP8 | needs `OVERLAY_KERNELS=1`; built-in MTP head usable as a drafter; folder `nemotron-3-super/`; prefix caching on by default (2.0x lower later-turn TTFT, section 4.11c) |
+| Nemotron-3.5 Super VL 120B-A12B | NVIDIA | hybrid + vision/audio, top-22 | 249 GB | `nemotron-3.5-super-vl` | 1 x TP8 | architecture override and `OVERLAY_KERNELS=1`; text use; folder `nemotron-3-5-super-vl/`; graph gives 3.0x decode (section 4.15) |
+| Nemotron-3.5-Bolt-74B-A9B | NVIDIA | pruned hybrid, top-k 9, 240-496 experts per layer | 150 GB | `nemotron-3-5-bolt-74b` | 3 x TP4 | needs `OVERLAY_KERNELS=9`; folder `nemotron-3-5-bolt-74b/`; graph gives 3.2x decode (section 4.14) |
+| Nemotron-3-Ultra 550B-A55B INT4 | NVIDIA | hybrid, 512 experts top-22 | 273 GB | `nemotron-3-ultra-int4` | 1 x TP8 | `OVERLAY_KERNELS=1`; graph and MTP head work with `--max-num-batched-tokens 4096 --max-num-seqs 8`; also llama.cpp UD-IQ2_M; folder `nemotron-3-ultra/`; prefix caching on by default (5.7x lower later-turn TTFT, section 4.11c) |
 | Nemotron-4-340B | NVIDIA | dense | 196 GB GGUF | folder `nemotron-4-340b/` | llama.cpp only | vLLM FP8 output is garbage |
 | Inkling | Thinking Machines | ~975B MoE | 250 GB GGUF | folder `inkling/` | llama.cpp only | |
 

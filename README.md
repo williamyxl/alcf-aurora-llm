@@ -5,12 +5,13 @@ One folder per model; each has `llamacpp/` and `vllm/` recipes, a README with me
 
 ## Results at a glance
 
-One row per model and configuration, all on one Aurora node (12 tiles), single runs, no error bars. "Decode" is single-stream tok/s; "node aggregate" is generation tok/s summed over all engines of the node under concurrent load (concurrency in the last column). Full tables with TTFT, prefill, ITL, accept rates and every variant are in [`docs/RESULTS.md`](docs/RESULTS.md); the model list and what does not run is in [`docs/MODELS.md`](docs/MODELS.md).
+One row per model and configuration, all on one Aurora node (12 tiles). Most rows are single runs; where a row is built from repeats the full tables in `docs/RESULTS.md` give the median and range (sections 4.14 and 4.15), and the repeats there agree to within 3% unless stated. "Decode" is single-stream tok/s; "node aggregate" is generation tok/s summed over all engines of the node under concurrent load (concurrency in the last column). Full tables with TTFT, prefill, ITL, accept rates and every variant are in [`docs/RESULTS.md`](docs/RESULTS.md); the model list and what does not run is in [`docs/MODELS.md`](docs/MODELS.md).
 Modes: **eager** = `--enforce-eager`; **graph** = XPU graph; **16k** = `--max-num-batched-tokens 16384`; **drafter** = speculative decoding.
 
 | Model | Engine and layout | Mode | Decode (tok/s) | TTFT 4k prompt (ms) | Node aggregate (tok/s) | Concurrency |
 |---|---|---|---:|---:|---:|---|
-| gpt-oss-120b MXFP4 | vLLM 6 x TP2 | eager | - | - | **11,860** | 128 per engine |
+| gpt-oss-120b MXFP4 | vLLM 6 x TP2, offline engine | eager | - | - | **11,860** | 128 per engine |
+| gpt-oss-120b MXFP4 | vLLM 6 x TP2, HTTP endpoint | graph + 16k | 52.4 per engine (natural text) | 393 | 9,125 (through balancer; 9,582 one client per engine) | 64 per engine |
 | gpt-oss-120b MXFP4 | vLLM 1 x TP4 | graph | 60.0 | 30 (short prompt) | - | - |
 | gpt-oss-120b MXFP4 | llama.cpp 1 tile, MoE on CPU | - | 42.4 | - | - | - |
 | gpt-oss-20b MXFP4 | vLLM 12 x TP1 | eager | 57.1 | 395 | 21,944 | 64 per engine |
@@ -26,11 +27,14 @@ Modes: **eager** = `--enforce-eager`; **graph** = XPU graph; **16k** = `--max-nu
 | Nemotron-3-Nano 30B-A3B | vLLM 6 x TP2 | eager | 15.7 | 680 | 4,520 | 64 per engine |
 | Nemotron-3-Nano 30B-A3B | vLLM 6 x TP2 | graph + 16k | 58.3 | 273 | 6,316 | 64 per engine |
 | Nemotron-3.5-Lightning 30B-A3B | vLLM 6 x TP2 | eager | 16.5 | - | 5,473 | 64 per engine |
+| Nemotron-3.5-Lightning 30B-A3B | vLLM 1 engine TP2 | graph + 16k | 57.7 (eager 18.4) | 306 | - | - |
 | Nemotron-3-Super 120B-A12B | vLLM 1 x TP8 | eager | 12.7 | - | 241 | 32 |
 | Nemotron-3-Super 120B-A12B | vLLM 1 x TP8 | graph + 16k | 28.4 | 508 | 296 | 16 |
 | Nemotron-3-Super 120B-A12B | vLLM 1 x TP8 | graph + 16k + built-in MTP head | **61.7** (natural text) | 557 | 282 | 16 |
 | Nemotron-3.5 Super VL 120B-A12B | vLLM 1 x TP8 | eager | 9.4 | - | 285 | 32 |
+| Nemotron-3.5 Super VL 120B-A12B | vLLM 1 x TP8 | graph + 16k | 28.6 | - | 329 | 16 |
 | Nemotron-3.5-Bolt-74B-A9B | vLLM 3 x TP4 (top-k 9 kernel) | eager | 8.2 | - | 809 | 32 per engine |
+| Nemotron-3.5-Bolt-74B-A9B | vLLM 1 engine TP4 | graph + 16k | 27.7 (eager 8.7) | 600 (eager 962) | c=64 per engine 670 (eager 420) | 64 |
 | Nemotron-3-Ultra 550B INT4 | vLLM 1 x TP8 | eager | 7.8 | - | 115 | 16 |
 | Nemotron-3-Ultra 550B INT4 | vLLM 1 x TP8 | graph, 4k batch, 8 seqs | 20.4 | 1,445 | 106 | 16 |
 | Nemotron-3-Ultra 550B INT4 | vLLM 1 x TP8 | graph + built-in MTP head | 48.2 (natural text) | 1,464 | 184 | 16 |
@@ -43,10 +47,15 @@ Modes: **eager** = `--enforce-eager`; **graph** = XPU graph; **16k** = `--max-nu
 | Gemma 4 31B dense | vLLM 3 x TP4 | graph + 16k + MTP assistant drafter x5 | 53.2 | - | 745 | 8 per engine |
 | Gemma 4 31B QAT w4a16 | vLLM 12 x TP1 | eager | 19.2 | - | 4,293 | 64 per engine |
 | Granite 4.2-30b dense | vLLM 6 x TP2 | eager | 19.4 | - | 5,752 | 64 per engine |
+| Granite 4.2-30b dense | vLLM 1 engine TP2 | graph is **slower**: 19.8 vs eager 22.2 (0.89x) | 22.2 | 1,003 | - | - |
 | Granite 4.0-h-small hybrid | vLLM 6 x TP2 | eager | 11.1 | - | 2,470 | 64 per engine |
+| Granite 4.0-h-small hybrid | vLLM 1 engine TP2 | graph + 16k | 27.6 (eager 12.7) | 644 (eager 739) | - | - |
 | Olmo 3.1 32B Think / Instruct | vLLM 6 x TP2 | eager | 14.8 / 14.2 | - | 3,940 / 2,656 | 64 per engine |
+| Olmo 3.1 32B Think / Instruct | vLLM 1 engine TP2 | graph is **slower**: 13.3 / 13.3 vs eager 16.4 / 15.2 (0.81x / 0.87x) | 16.4 / 15.2 | 1,206 / 1,241 | - | - |
 | Trinity-Mini 26B | vLLM 6 x TP2 | eager | 16.2 | - | 5,596 | 64 per engine |
+| Trinity-Mini 26B | vLLM 1 engine TP2 | graph + 16k | 48.6 (eager 18.1) | 266 | - | - |
 | Trinity-Large-Thinking 398B W4A16 | vLLM 1 x TP8 | eager | 9.3 | - | 268 | 32 |
+| Trinity-Large-Thinking 398B W4A16 | vLLM 1 x TP8 | graph + 16k | 24.2 | - | 294 | 16 |
 | Nemotron-4-340B i1-Q4_K_M | llama.cpp 2 x 6 tiles | - | 2.4 | 2,375 (short prompt) | 6.6 | 8 per instance |
 | Inkling ~975B UD-IQ1_S | llama.cpp 12 tiles | - | 6.57 | 2,300 | 17.1 | 128 sequences |
 | Nemotron-4-340B FP8 | vLLM 1 x TP8 | eager | output is garbage, not usable | | | |
@@ -54,14 +63,23 @@ Modes: **eager** = `--enforce-eager`; **graph** = XPU graph; **16k** = `--max-nu
 
 Multi-turn and mixed-length sessions (TTFT, routing, prefix cache, KV offload) are in `docs/RESULTS.md` section 4.11.
 
+Multi-turn sessions (unique 3,000-token system prompts, 4 turns, same prompts with prefix caching off and on, one run each; `docs/RESULTS.md` 4.11 and 4.11c):
+
+| Model | Engine | Prefix caching | Later-turn TTFT p50 | Wall time | Cache hit rate |
+|---|---|---|---:|---:|---:|
+| Nemotron-3-Nano 30B-A3B | 1 engine TP2, graph | off / on | 4,660 / 1,604 ms | 43.7 / 21.5 s | 64% |
+| Nemotron-3-Super 120B-A12B | 1 x TP8, graph, 16 sessions | off / on | 6,380 / 3,130 ms | 43.2 / 28.6 s | 67% |
+| Nemotron-3-Ultra 550B INT4 | 1 x TP8, graph, 8 sessions | off / on | 5,278 / 923 ms | 62.7 / 31.2 s | 64% |
+| Laguna XS 2.1 (6 x TP2, 256-token outputs) | mean of 2 runs per policy | round-robin / bounded sticky routing | 336 / 158 ms | 22.5 / 16.3 s | - |
+
 What moves the numbers (all measured, details in [`docs/RESULTS.md`](docs/RESULTS.md) section 5 and [`docs/ENGINES.md`](docs/ENGINES.md)):
-- **XPU graph** (`VLLM_XPU_ENABLE_XPU_GRAPH=1`, no `--enforce-eager`): decode 2.2x to 3.1x on MoE and hybrid models, 1.2x on the dense Gemma 31B.
+- **XPU graph** (`VLLM_XPU_ENABLE_XPU_GRAPH=1`, no `--enforce-eager`): decode 2.2x to 3.2x on MoE and hybrid models, 1.15x on the dense Gemma 31B, and **slower on the dense Granite 4.2-30b (0.89x) and Olmo 3.1 (0.81x to 0.87x)**, which therefore default to eager in `serve_api.sh`.
 - **`--max-num-batched-tokens 16384`**: up to 2x prefill on long prompts.
 - **Drafters** (Gemma MTP assistant, Laguna DFlash, gpt-oss EAGLE3, the built-in MTP head of Nemotron-3-Super and Ultra): 1.15x to 3.3x single-stream decode; they cost aggregate throughput except the Nemotron head.
 - **More, smaller engines**: 6 x TP2 beats 3 x TP4 by 73% on gpt-oss-120b; for dense models TP4 doubles prefill instead.
 - **Rebuilt `_moe_C` kernels** let vLLM run Nemotron-3-Ultra, Super and Super VL (top-k 22) and Bolt-74B (top-k 9).
 - **Route by session and prompt length** (`common/serve/lb.py`): matched comparisons (each run twice) show prefix-sticky routing halves later-turn median TTFT on Laguna XS (342 to 167 ms), and length-aware pools plus sticky routing on dense Gemma 31B finish a mixed-length workload 2.2x faster (76 to 34 s) with short-prompt p95 TTFT 22 s to 0.85 s (`docs/RESULTS.md` 4.11).
-- **Enable prefix caching explicitly on hybrid Mamba models** (`--enable-prefix-caching`): Nemotron-3-Nano later-turn TTFT 4.66 s to 1.60 s and 2.0x throughput; `--kv-offloading-size` only helps when live sessions exceed the GPU KV cache (7.7 to 4.0 s then, no gain otherwise).
+- **Enable prefix caching explicitly on hybrid Mamba models** (`--enable-prefix-caching`; default on for Nemotron-3-Nano, Super and Ultra): later-turn TTFT Nano 4.66 s to 1.60 s, Super 6.4 s to 3.1 s, Ultra 5.3 s to 0.92 s, 64% to 67% hit rates; `--kv-offloading-size` only helps when live sessions exceed the GPU KV cache (7.7 to 4.0 s then, no gain otherwise).
 - **Always use the model's reasoning parser** (`nemotron_v3`, `gemma4`, `poolside_v1`, ...); without it the reasoning lands in the answer text.
 - **Avoid FP8 on PVC**: slower (Laguna S, about 5x) or wrong (Nemotron-4).
 
@@ -145,7 +163,7 @@ Run `common/tools/check.sh` before every commit (`--fast` skips the slow mock-se
 - Speculative drafters trade aggregate throughput for per-request speed (except the Nemotron MTP head); DFlash and DSpark drafters for Gemma 4 31B do not work on this stack; the Gemma 31B + MTP engine is unstable above 16 concurrent requests per engine.
 - Nemotron-3-Ultra needs `--max-num-batched-tokens 4096 --max-num-seqs 8` with the graph: 16384 / 16 fails in the Mamba2 warmup with `UR_RESULT_ERROR_OUT_OF_RESOURCES`.
 - llama.cpp results come from SYCL builds that predate `frameworks/2026.1.0` and were rerun unchanged.
-- Each configuration was measured once (no error bars).
+- Most configurations were measured once. Repeats exist for the eager-versus-graph checks of the remaining models (4.14), for the endpoint rows of seven models (4.15), the balancer-policy comparisons (4.11, 4.11b) and the Phase 1 acceptance rows (4.13); they agree to within 3% except where `docs/RESULTS.md` says otherwise. Prompts are synthetic.
 - Beam, Muse Spark and Inkling cannot be served by vLLM here; upstream vLLM/llama.cpp `main` have newer support not present in the installed module.
 - Nemotron-4-340B BF16 (~1 TB) does not fit one Aurora node's 768 GB HBM; downloading it would not enable vLLM without multi-node, which is not set up. Only FP8 (garbage output) and GGUF (llama.cpp only) were tested locally.
 

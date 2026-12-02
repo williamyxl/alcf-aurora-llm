@@ -28,15 +28,17 @@ echo "== thread caps and graph env"
 echo "== engines_wait: detects a dead engine and a timeout, passes when healthy"
 ( sleep 100 & dead=$!; kill $dead; wait $dead 2>/dev/null; ENG_URLS=(http://127.0.0.1:1); ENG_PIDS=($dead); ENG_TILES=(0,1); ENG_LOGS=(/dev/null); ENG_T0=$(date +%s); engines_wait 5 >/dev/null; chk "dead -> rc 4" "$?" 4 )
 ( sleep 30 & live=$!; ENG_URLS=(http://127.0.0.1:1); ENG_PIDS=($live); ENG_TILES=(0,1); ENG_LOGS=(/dev/null); ENG_T0=$(( $(date +%s) - 100 )); WAIT_POLL=1 engines_wait 5 >/dev/null; rc=$?; kill $live 2>/dev/null; chk "timeout -> rc 5" "$rc" 5 )
-python3 - <<'PY' &
-import http.server
+HP=$(python3 -c "import socket; s=socket.socket(); s.bind(('127.0.0.1',0)); print(s.getsockname()[1]); s.close()")
+python3 - "$HP" <<'PY' &
+import http.server, sys
 class H(http.server.BaseHTTPRequestHandler):
-    def do_GET(self): self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
-    def log_message(self,*a): pass
-http.server.HTTPServer(("127.0.0.1",18777),H).serve_forever()
+    def do_GET(self): self.send_response(200); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"ok")
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 PY
-srv=$!; sleep 1
-( sleep 30 & live=$!; ENG_URLS=(http://127.0.0.1:18777); ENG_PIDS=($live); ENG_TILES=(0,1); ENG_LOGS=(/dev/null); ENG_T0=$(date +%s); engines_wait 10 >/dev/null; rc=$?; kill $live 2>/dev/null; chk "healthy -> rc 0" "$rc" 0 )
+srv=$!
+for _ in $(seq 1 50); do curl -sf "http://127.0.0.1:$HP/health" >/dev/null 2>&1 && break; sleep 0.2; done
+( sleep 30 & live=$!; ENG_URLS=(http://127.0.0.1:$HP); ENG_PIDS=($live); ENG_TILES=(0,1); ENG_LOGS=(/dev/null); ENG_T0=$(date +%s); engines_wait 20 >/dev/null; rc=$?; kill $live 2>/dev/null; chk "healthy -> rc 0" "$rc" 0 )
 kill $srv 2>/dev/null
 echo "== engine_start_one: per-variant tiles, env and arguments (JSON survives)"
 out=$( MODEL=/m ENGINES_DRY=1 TAG=t engine_start_one v1 4 2 8305 $TMPD/x.log VLLM_XPU_ENABLE_XPU_GRAPH=1 FOO=bar -- --max-model-len 8192 --speculative-config '{"method":"mtp","num_speculative_tokens":3}' )

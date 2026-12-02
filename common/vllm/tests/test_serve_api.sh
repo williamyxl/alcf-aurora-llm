@@ -59,6 +59,14 @@ out=$(run KEY=nemotron-3-nano)
 chk "nano prefix caching on" "$(grep -c -- '--enable-prefix-caching' <<<"$out")" 6
 out=$(run KEY=nemotron-3-nano PREFIX_CACHING=0)
 chk "caller can turn prefix caching off" "$(grep -c -- '--enable-prefix-caching' <<<"$out")" 0
+out=$(run KEY=nemotron-3-super)
+chk "super: prefix caching on by default (measured)" "$(grep -c -- '--enable-prefix-caching' <<<"$out")" 1
+out=$(run KEY=nemotron-3-ultra-int4)
+chk "ultra: prefix caching on by default (measured)" "$(grep -c -- '--enable-prefix-caching' <<<"$out")" 1
+out=$(run KEY=trinity-mini)
+chk "trinity-mini: graph by default (measured 2.7x)" "$(grep -c -- '--enforce-eager' <<<"$out")" 0
+out=$(run KEY=olmo-3.1-32b-think)
+chk "olmo think: eager by default (graph measured slower)" "$(grep -c -- '--enforce-eager' <<<"$out")" 6
 out=$(run KEY=gpt-oss-120b)
 chk "gpt-oss-120b is verified now: graph" "$(grep -c -- '--enforce-eager' <<<"$out")" 0
 exit $fail

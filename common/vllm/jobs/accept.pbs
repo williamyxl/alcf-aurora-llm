@@ -7,15 +7,16 @@
 #PBS -l walltime=00:59:00
 #PBS -j oe
 # Acceptance of the serving path for one or more model keys, one after the other in a single job.
-#   qsub -N acc-x -v REPO=$PWD,KEYS=gpt-oss-20b+laguna-xs-2.1[,LEVELS=1+16+64,SERVE_ENV=EAGER=1,MODES=lb+direct+lblong+directlong,REPS=8] common/vllm/jobs/accept.pbs
+#   qsub -N acc-x -v REPO=$PWD,KEYS=gpt-oss-20b+laguna-xs-2.1[,LEVELS=1+16+64,SERVE_ENV=EAGER=1+MNS=32,MODES=lb+direct+lblong+directlong,REPS=8] common/vllm/jobs/accept.pbs
 #   (MODES: client layouts run on the same endpoint; see common/vllm/accept_serve.sh)
 cd "${REPO:?}"; source common/env.sh
+# SERVE_ENV is a '+'-separated list of NAME=value settings for serve_api.sh (qsub -v cannot carry spaces).
 # POLS=rr+least runs every key once per balancer policy (SERVE_ENV is appended); PROMPT_MODE=mix|same is passed to the clients
 for pol in $(echo "${POLS:-_}" | tr '+' ' '); do
 for k in $(echo "${KEYS:?}" | tr '+' ' '); do
   echo "##### accept $k policy=$pol $(date -Is)"
-  PSE="${SERVE_ENV:-}"; [ "$pol" != _ ] && PSE="$PSE POLICY=$pol"; TAGX="${TAGP:-accept}_${pol}"; [ "$pol" = _ ] && TAGX="${TAGP:-accept}"
-  PROMPT_MODE="${PROMPT_MODE:-mix}" KEY=$k LEVELS="$(echo "${LEVELS:-1 16 64}" | tr '+' ' ')" TAG="${TAGX}_$k" SERVE_ENV="$PSE" MODES="$(echo "${MODES:-lb}" | tr "+" " ")" REPS="${REPS:-8}" TOOLS=1 common/vllm/accept_serve.sh
+  PSE="$(echo "${SERVE_ENV:-}" | tr '+' ' ')"; [ "$pol" != _ ] && PSE="$PSE POLICY=$pol"; TAGX="${TAGP:-accept}_${pol}"; [ "$pol" = _ ] && TAGX="${TAGP:-accept}"
+  PROMPT_MODE="${PROMPT_MODE:-mix}" KEY=$k LEVELS="$(echo "${LEVELS:-1 16 64}" | tr '+' ' ')" TAG="${TAGX}_$k" SERVE_ENV="$PSE" MODES="$(echo "${MODES:-lb}" | tr "+" " ")" REPS="${REPS:-8}" REPEATS="${REPEATS:-1}" TOOLS=1 common/vllm/accept_serve.sh
   pkill -u "$USER" -f "vllm serve" 2>/dev/null; sleep 40
 done
 done

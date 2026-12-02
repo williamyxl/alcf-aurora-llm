@@ -248,6 +248,29 @@ Findings:
 5. **Prefix caching on a Mamba hybrid works once enabled** (the earlier claim that hybrids gain nothing was wrong: the cache is off by default). It doubles throughput on multi-turn sessions. CPU offload is useful only when the GPU cache is smaller than the live sessions.
 6. Limits: single engine for the Nano rows; no error bars beyond the repeat; prompts are synthetic words; turn counts and output lengths are short (16 to 32 tokens), so decode time is not represented.
 
+### 4.11c Longer outputs, and prefix caching on the large hybrids
+**Laguna XS 2.1, 6 x TP2, 256-token outputs** (24 sessions x 3 turns, 3,000-token system prompts, same prompts for every policy, caches reset between policies, each policy twice). Bounded sticky routing (default factor 1.5):
+
+| Policy | Wall (s) | Out tok/s | Turn 0 TTFT p50 (ms) | Later turns TTFT p50 / p95 (ms) | Requests per engine |
+|---|---:|---:|---:|---|---|
+| round-robin, run 1 | 23.7 | 229.7 | 339 | 340 / 354 | 13, 13, 12, 12, 12, 12 |
+| prefix-sticky (bounded), run 1 | 15.8 | 314.9 | 320 | 160 / 336 | 19, 16, 16, 11, 9, 3 |
+| round-robin, run 2 | 21.4 | 276.8 | 325 | 331 / 354 | 13, 13, 12, 12, 12, 12 |
+| prefix-sticky (bounded), run 2 | 16.8 | 311.9 | 323 | 156 / 333 | 19, 17, 15, 11, 9, 3 |
+
+Longer outputs keep the result of section 4.11: sticky routing halves the later-turn median TTFT (340 and 331 to 160 and 156 ms, 2.1x on the means) and cuts the run by 22% to 33% (23.7 and 21.4 s to 15.8 and 16.8 s; 28% on the means); the p95 is unchanged (333 to 354 ms); load is uneven (3 to 19 requests per engine). Round-robin differs by 10% between its two runs.
+
+**Nemotron-3-Super (TP8) and Nemotron-3-Ultra INT4 (TP8): prefix caching off versus on**, graph, session workload (3,000-token system prompts, 4 turns, 32 output tokens), same prompts for off and on, caches reset. Super: 16 sessions, `--max-num-seqs 8 --max-num-batched-tokens 4096`, context 32,768; Ultra: 8 sessions, same limits, context 16,384. One run per variant.
+
+| Model | Prefix caching | Wall (s) | Out tok/s | Turn 0 TTFT p50 (ms) | Later turns TTFT p50 / p95 (ms) | By turn p50 (ms) | Cache hit rate |
+|---|---|---:|---:|---:|---|---|---|
+| Nemotron-3-Super | off (default) | 43.2 | 47.4 | 4,773 | 6,380 / 6,589 | 4,773 / 6,337 / 6,373 / 6,568 | - |
+| Nemotron-3-Super | `--enable-prefix-caching` | **28.6** | **71.6** | 5,121 | **3,130** / 5,349 | 5,121 / 3,552 / 3,128 / 3,146 | 67.2% (221,184 of 329,112 tokens) |
+| Nemotron-3-Ultra INT4 | off (default) | 62.7 | 16.3 | 8,223 | 5,278 / 5,639 | 8,223 / 5,140 / 5,300 / 5,278 | - |
+| Nemotron-3-Ultra INT4 | `--enable-prefix-caching` | **31.2** | **32.9** | 8,182 | **923** / 1,320 | 8,182 / 779 / 879 / 1,108 | 63.5% (104,448 of 164,505 tokens) |
+
+Findings: prefix caching, off by default for these hybrid models, works on both and halves the run (Super 43.2 to 28.6 s, Ultra 62.7 to 31.2 s) and the later-turn TTFT (Super 6.4 to 3.1 s, 2.0x; Ultra 5.3 to 0.92 s, 5.7x), with hit rates of 67% and 64% that match Nemotron-3-Nano's 64% (section 4.11). Turn 0, which has nothing to reuse, is unchanged (within 7%). The gain is larger for Ultra, whose prefill is slower (4k prompt TTFT 1.4 s against 0.5 s for Super). Single runs; the earlier statement that these large hybrids were inferred from Nano is replaced by this measurement. `serve_api.sh` still turns prefix caching on only for Nemotron-3-Nano; `models.sh` now carries `PREFIX_KEY=1` for Super and Ultra as well.
+
 ### 4.11b Balancer policies on a mixed multi-turn workload (Gemma 4 31B, 6 x TP2)
 Same session mix and prompts for every policy (`SAME_PROMPTS=1`, caches reset between policies): 36 sessions x 3 turns; 70% 256-token, 20% 2,048-token, 10% 8,192-token system prompts; graph, 16k batch, ctx 16384, 14 GiB KV per tile. Policies are `common/serve/lb.py` options: round-robin, least-loaded (fewest requests in flight), sticky without a load bound, sticky with the bound (an engine is the owner of a conversation only while its in-flight count is below max(2, ceil(1.5 x mean in-flight)); otherwise the next engine in hash order takes the request). Each session has its own system prompt.
 
@@ -317,11 +340,157 @@ Reading:
    What this shows: (a) with identical work per request the balancer path reaches 95% to 97% efficiency and 251 to 257 tok/s at 12 requests, against 66% to 67% with the mixed prompts (175 to 179 tok/s), so **the loss follows the work imbalance, not the routing policy**; (b) a **least-loaded balancer does not help**: with mixed prompts it gives the same result as round-robin (gpt-oss-20b 1,068 vs 1,058; Laguna XS 179 vs 175 at 12 requests), because at the moment the 12 requests arrive every engine is idle and both policies place one request per engine; what differs afterwards is how long each request runs, which no routing policy knows in advance; (c) the long same-prompt runs read 6% to 8% below the reference in every layout including one client per engine (244 to 249 against 265), which is the c=1 reference value being a little optimistic for longer runs and not a balancer effect; (d) the earlier explanation recorded here and in the plan (round-robin not load-aware) is **withdrawn**: the test with a least-loaded policy did not support it. The 10% rule stays applied to c >= 16 per engine and to per-request decode speed; the c=1 aggregate through the balancer should be read with the prompt mix in mind (`PROMPT_MODE=same` for a like-for-like comparison with the reference).
 4. One run each, with no repeat; the load balancer was round-robin, so these rows exclude any sticky or length-aware effect.
 
+### 4.14 Eager versus graph for the remaining models (per engine, with repeats)
+`common/vllm/graph_check.sh` starts, on separate tile sets of one node, two eager engines and two graph engines (graph + the key's batch size, 16384; prefix caching on only for Nemotron-3-Nano) of the same model and benchmarks them one at a time with `perf_bench.py` (natural-text decode, 128 / 4096-token prompts, c = 1 / 16 / 64, a 16 x 4k burst). Cells show the median and the range of the repeats. The table lists how many runs each cell is built from. A TP2 model gets four engines (eager, graph, graph, eager) and Bolt-74B (TP4) three (eager, graph, graph), so Bolt's three runs are complete. Four models have fewer runs than planned: **Granite 4.0-h-small and Olmo 3.1 Instruct (one eager, one graph), Nemotron-3.5-Lightning (one eager, two graph) and Gemma 4 31B (one eager, two graph).** In each case the check's per-model time limit (`PER_KEY_S`, 17 to 25 minutes) stopped the sweep while the last variant was still being benchmarked; that engine's log ends in `RuntimeError: cancelled`, which is vLLM's error when an engine is shut down with requests in flight (Lightning's last engine had 64 running). Gemma 26B-A4B, Granite 4.2-30b and Olmo Think lost their second eager run the same way in the first job and got it in a follow-up job; Trinity-Mini completed all four. No completed measurement was dropped from any table. The conclusions below do not depend on the four short models: the ratios of two models whose graph and eager runs both repeat (Granite 4.2-30b, Olmo Think, Gemma 26B-A4B, Trinity-Mini) match those of the single-run models in direction.
+
+| Model | Config (runs) | TTFT 128 (ms) | TTFT 4k (ms) | Prefill 4k (tok/s) | 16 x 4k burst (tok/s) | Decode (tok/s) | ITL (ms) | Out tok/s c=1 / 16 / 64 |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| gemma-4-26b-a4b | eager (x2) | 72 (70-73) | 794 (790-797) | 5,158 (5,114-5,201) | 5,305 (5,279-5,332) | 16.4 (15.9-16.8) | 61.0 (58.9-63.1) | 16 (16-17) / 136 (134-138) / 515 (511-518) |
+|  | graph + batch (x2) | 59 (49-70) | 730 (710-751) | 5,632 (5,456-5,808) | 6,161 (6,031-6,290) | 39.1 (39.0-39.1) | 25.1 (25.0-25.1) | 35 (35-35) / 340 (339-341) / 524 (520-528) |
+| gemma-4-31b | eager (x1) | 124 | 3,094 | 1,329 | 1,336 | 14.6 | 68.8 | 14 / 97 / 101 |
+|  | graph + batch (x2) | 113 (92-133) | 2,995 (2,983-3,007) | 1,359 (1,359-1,360) | 1,390 (1,389-1,391) | 16.8 (16.8-16.8) | 59.2 (59.1-59.4) | 15 (15-15) / 120 (119-120) / 102 (101-102) |
+| granite-4.0-h-small | eager (x1) | 147 | 739 | 5,526 | 5,712 | 12.7 | 77.5 | 13 / 175 / 502 |
+|  | graph + batch (x1) | 118 | 644 | 6,267 | 8,724 | 27.6 | 35.6 | 26 / 261 / 585 |
+| granite-4.2-30b | eager (x2) | 74 (73-74) | 1,003 (1,000-1,006) | 4,059 (4,045-4,073) | 4,108 (4,096-4,120) | 22.2 (21.9-22.5) | 45.0 (44.2-45.7) | 22 (22-22) / 219 (218-220) / 479 (479-479) |
+|  | graph + batch (x3) | 74 (74-89) | 983 (980-986) | 4,210 (4,116-4,214) | 4,302 (4,296-4,347) | 19.8 (19.8-19.9) | 49.8 (49.7-50.0) | 18 (18-18) / 205 (202-205) / 450 (449-452) |
+| nemotron-3.5-bolt-74b | eager (x1) | 193 | 962 | 4,274 | 7,145 | 8.7 | 103.8 | 8 / 120 / 420 |
+|  | graph + batch (x2) | 130 (116-144) | 600 (571-629) | 6,839 (6,474-7,204) | 10,135 (10,124-10,147) | 27.7 (27.5-27.9) | 35.4 (35.1-35.6) | 26 (26-26) / 297 (296-298) / 670 (666-675) |
+| nemotron-3.5-lightning | eager (x1) | 129 | 282 | 14,489 | 14,761 | 18.4 | 55.0 | 18 / 250 / 873 |
+|  | graph + batch (x2) | 72 (51-94) | 306 (294-318) | 13,471 (12,961-13,982) | 23,169 (23,003-23,335) | 57.7 (57.5-57.8) | 16.6 (16.5-16.6) | 53 (53-53) / 494 (487-502) / 1,178 (1,164-1,193) |
+| olmo-3.1-32b-instruct | eager (x1) | 99 | 1,241 | 3,301 | 3,522 | 15.2 | 63.9 | 15 / 182 / 394 |
+|  | graph + batch (x1) | 84 | 1,138 | 3,633 | 3,799 | 13.3 | 74.6 | 12 / 150 / 310 |
+| olmo-3.1-32b-think | eager (x2) | 91 (91-91) | 1,206 (1,163-1,248) | 3,378 (3,306-3,449) | 3,532 (3,532-3,532) | 16.4 (16.2-16.6) | 58.5 (58.2-58.9) | 16 (16-16) / 188 (188-188) / 408 (407-410) |
+|  | graph + batch (x2) | 107 (85-130) | 1,130 (1,121-1,140) | 3,640 (3,602-3,677) | 3,758 (3,752-3,764) | 13.3 (13.2-13.3) | 74.3 (74.3-74.3) | 12 (12-12) / 153 (151-154) / 342 (342-343) |
+| trinity-mini | eager (x2) | 66 (66-66) | 271 (260-282) | 15,108 (14,586-15,630) | 16,490 (16,087-16,892) | 18.1 (18.1-18.2) | 54.7 (54.4-55.0) | 18 (18-18) / 255 (251-258) / 896 (892-899) |
+|  | graph + batch (x2) | 54 (46-63) | 266 (254-278) | 15,236 (14,499-15,972) | 23,689 (23,359-24,018) | 48.6 (48.5-48.8) | 19.9 (19.8-19.9) | 43 (43-43) / 497 (497-498) / 1,302 (1,294-1,311) |
+
+| Model | Decode, eager to graph (tok/s) | Decode ratio | c=16 ratio | c=64 ratio | 16 x 4k burst ratio | 4k-prompt TTFT ratio |
+|---|---|---:|---:|---:|---:|---:|
+| gemma-4-26b-a4b | 16.4 to 39.1 | 2.39x | 2.49x | 1.02x | 1.16x | 0.92x |
+| gemma-4-31b | 14.6 to 16.8 | 1.15x | 1.23x | 1.01x | 1.04x | 0.97x |
+| granite-4.0-h-small | 12.7 to 27.6 | 2.17x | 1.49x | 1.17x | 1.53x | 0.87x |
+| granite-4.2-30b | 22.2 to 19.8 | 0.89x | 0.94x | 0.94x | 1.05x | 0.98x |
+| nemotron-3.5-bolt-74b | 8.7 to 27.7 | 3.19x | 2.47x | 1.59x | 1.42x | 0.62x |
+| nemotron-3.5-lightning | 18.4 to 57.7 | 3.13x | 1.97x | 1.35x | 1.57x | 1.09x |
+| olmo-3.1-32b-instruct | 15.2 to 13.3 | 0.87x | 0.83x | 0.79x | 1.08x | 0.92x |
+| olmo-3.1-32b-think | 16.4 to 13.3 | 0.81x | 0.81x | 0.84x | 1.06x | 0.94x |
+| trinity-mini | 18.1 to 48.6 | 2.68x | 1.95x | 1.45x | 1.44x | 0.98x |
+
+Findings:
+1. **The XPU graph is a clear win for MoE and hybrid models and a loss for the three dense models without a large attention window.** Decode: Trinity-Mini 2.7x, Nemotron-3.5-Lightning 3.1x, Gemma 26B-A4B 2.4x, Bolt-74B 3.2x, Granite 4.0-h-small 2.2x. Dense: **Granite 4.2-30b 0.89x, Olmo 3.1 Think 0.81x, Olmo 3.1 Instruct 0.87x** (graph slower), Gemma 4 31B 1.15x. The graph runs repeat to within 1% (Granite graph 19.8 tok/s in three runs, Olmo graph 13.2 and 13.3), and the eager runs to within 3%, so the slowdown is not noise.
+2. **The graph never helps dense-model throughput at high concurrency** (c = 64 ratios 0.79x to 1.01x) and never changes prefill much (4k prefill ratio 0.93x to 1.13x, TTFT at 4k 0.87x to 1.09x). It helps prefill most where it also helps decode (Bolt-74B 4k prompt TTFT 962 to 600 ms, burst +42%).
+3. **The three slower models are the dense models that are not Gemma.** What distinguishes them from the dense model that gains (Gemma 4 31B, 1.15x) was looked up in the configurations: all four are dense with a sliding window on part of the layers (Olmo 4096; Gemma 1024) or none (Granite), and Gemma has head dimension 256 and 16 KV heads against 8 for Granite and Olmo. **The cause was not established**; none of these properties was varied. The engine logs show the same graph capture for Granite and Olmo as for the models that gain (piecewise plus full graphs, 6 to 8 seconds, 5.2 to 5.3 GiB), so capture itself did not fail.
+4. **Serving defaults follow the data:** `models.sh` sets `GRAPH_VERIFIED=1` for the models above where the graph is faster, and `0` (eager by default) for Granite 4.2-30b and Olmo Think / Instruct; `EAGER=0` still forces the graph on any key.
+
+### 4.15 Serving path with repeats: TP8 models with the graph, and the headline models through the endpoint
+`common/vllm/accept_serve.sh` with `REPEATS=3`: the endpoint is started exactly as a user would (defaults of `serve_api.sh`), each (layout, level) is measured three times on the same running endpoint, and the tables show the median and the range. Layout `lb` = one client process through the balancer, `direct` = one client process per engine; `PROMPT_MODE=same` (one prompt for every request) removes the work imbalance of the default 8-prompt mix (section 4.13). Per-engine level = concurrent requests per engine; clients = level x engines.
+
+**Nemotron-3.5 Super VL (TP8) and Trinity-Large-Thinking W4A16 (TP8), graph + 16k batch, mixed prompts**
+
+**trinity-large-w4a16** (endpoint ready 470 s; median and range over repeats)
+
+| Mode | Per-engine level | Clients | Repeats | Node agg (tok/s) | Per-request decode (tok/s) | TTFT p50 (ms) | TTFT max (ms) | Requests/s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| lb | 1 | 1 | 3 | 24 (24-24) | 24.2 (24.1-24.4) | 55 (55-55) | 56 (55-56) | 0.09 (0.09-0.10) |
+| lb | 8 | 8 | 3 | 163 (161-164) | 21.6 (21.4-21.7) | 165 (165-176) | 266 (264-414) | 0.66 (0.66-0.67) |
+| lb | 16 | 16 | 3 | 294 (292-295) | 19.2 (19.1-19.3) | 267 (265-268) | 287 (275-312) | 1.18 (1.18-1.19) |
+
+**nemotron-3.5-super-vl** (endpoint ready 550 s; median and range over repeats)
+
+| Mode | Per-engine level | Clients | Repeats | Node agg (tok/s) | Per-request decode (tok/s) | TTFT p50 (ms) | TTFT max (ms) | Requests/s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| lb | 1 | 1 | 3 | 28 (28-29) | 28.6 (28.4-28.8) | 60 (60-61) | 61 (60-61) | 0.11 (0.11-0.11) |
+| lb | 8 | 8 | 3 | 186 (185-187) | 23.8 (23.5-23.9) | 252 (251-253) | 268 (262-354) | 0.73 (0.72-0.73) |
+| lb | 16 | 16 | 3 | 329 (326-331) | 21.1 (20.8-21.1) | 268 (268-270) | 293 (290-403) | 1.29 (1.27-1.29) |
+
+Eager references (section 3, one run each): Super VL 9.4 tok/s single-stream and 68.9 / 285.2 tok/s node aggregate at c = 8 / 32; Trinity-Large 9.3 and 68.6 / 267.7. With the graph the single-stream rate is 28.6 (3.0x) and 24.2 (2.6x) and c = 8 aggregate 186 (2.7x) and 163 (2.4x). The Trinity-Large tool call passes with the `qwen3_coder` parser (it failed with `hermes`). The repeats agree to within 2%.
+
+**Six-engine and twelve-engine models through the endpoint, `PROMPT_MODE=same`, graph + 16k batch (Gemma 31B: TP2 graph, no drafter)**
+
+**gpt-oss-120b** (endpoint ready 190 s; median and range over repeats)
+
+| Mode | Per-engine level | Clients | Repeats | Node agg (tok/s) | Per-request decode (tok/s) | TTFT p50 (ms) | TTFT max (ms) | Requests/s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| lb | 1 | 6 | 3 | 313 (310-320) | 53.6 (52.8-54.6) | 91 (91-92) | 132 (130-132) | 1.22 (1.21-1.25) |
+| direct | 1 | 6 | 3 | 304 (300-309) | 51.5 (50.8-52.2) | 94 (92-95) | 94 (93-96) | 1.19 (1.17-1.21) |
+| lb | 16 | 96 | 3 | 3,405 (3,364-3,426) | 37.8 (37.7-38.0) | 209 (207-213) | 281 (271-296) | 13.30 (13.14-13.38) |
+| direct | 16 | 96 | 3 | 3,854 (3,816-3,920) | 41.3 (40.9-42.0) | 187 (186-188) | 223 (221-225) | 15.05 (14.90-15.31) |
+| lb | 64 | 384 | 3 | 9,125 (9,118-9,193) | 25.2 (25.1-25.2) | 327 (312-332) | 635 (581-862) | 35.64 (35.62-35.91) |
+| direct | 64 | 384 | 3 | 9,582 (9,426-9,626) | 25.9 (25.4-26.0) | 356 (346-376) | 466 (415-470) | 37.43 (36.82-37.60) |
+
+**gpt-oss-20b** (endpoint ready 250 s; median and range over repeats)
+
+| Mode | Per-engine level | Clients | Repeats | Node agg (tok/s) | Per-request decode (tok/s) | TTFT p50 (ms) | TTFT max (ms) | Requests/s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| lb | 1 | 12 | 3 | 1,132 (1,125-1,132) | 96.5 (96.3-96.5) | 58 (58-58) | 69 (69-72) | 4.42 (4.40-4.42) |
+| direct | 1 | 12 | 3 | 1,136 (1,135-1,137) | 96.4 (96.3-96.5) | 57 (57-57) | 58 (58-59) | 4.44 (4.43-4.44) |
+| lb | 16 | 192 | 3 | 9,188 (9,047-9,342) | 51.2 (50.7-51.6) | 155 (153-157) | 224 (210-227) | 35.89 (35.34-36.49) |
+| direct | 16 | 192 | 3 | 10,512 (10,410-10,567) | 56.5 (55.9-56.8) | 148 (148-148) | 169 (168-171) | 41.06 (40.66-41.28) |
+| lb | 64 | 768 | 3 | 23,409 (23,310-23,955) | 33.1 (33.0-33.5) | 214 (211-222) | 484 (467-519) | 91.44 (91.06-93.57) |
+| direct | 64 | 768 | 3 | 27,033 (27,029-27,093) | 36.5 (36.5-36.6) | 262 (258-263) | 329 (323-341) | 105.60 (105.58-105.83) |
+
+**laguna-xs-2.1** (endpoint ready 180 s; median and range over repeats)
+
+| Mode | Per-engine level | Clients | Repeats | Node agg (tok/s) | Per-request decode (tok/s) | TTFT p50 (ms) | TTFT max (ms) | Requests/s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| lb | 1 | 6 | 3 | 246 (241-256) | 43.7 (43.3-44.2) | 45 (45-46) | 84 (83-87) | 1.09 (1.07-1.12) |
+| direct | 1 | 6 | 3 | 254 (250-256) | 42.5 (41.9-42.9) | 54 (54-54) | 64 (64-64) | 1.11 (1.10-1.14) |
+| lb | 16 | 96 | 3 | 3,093 (2,923-3,112) | 35.6 (35.6-35.9) | 131 (128-142) | 344 (315-419) | 13.55 (12.66-13.62) |
+| direct | 16 | 96 | 3 | 3,596 (3,475-3,642) | 39.0 (38.4-39.7) | 178 (175-191) | 286 (250-309) | 15.49 (15.19-15.67) |
+| lb | 64 | 384 | 3 | 8,811 (8,756-8,841) | 25.9 (25.9-26.2) | 266 (266-281) | 917 (861-1,066) | 38.71 (38.41-38.90) |
+| direct | 64 | 384 | 3 | 9,179 (9,101-9,219) | 26.2 (26.0-26.5) | 277 (277-297) | 426 (423-428) | 40.26 (39.96-40.36) |
+
+**nemotron-3-nano** (endpoint ready 480 s; median and range over repeats)
+
+| Mode | Per-engine level | Clients | Repeats | Node agg (tok/s) | Per-request decode (tok/s) | TTFT p50 (ms) | TTFT max (ms) | Requests/s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| lb | 1 | 6 | 3 | 329 (322-333) | 55.7 (54.8-56.7) | 51 (50-51) | 88 (88-91) | 1.29 (1.26-1.30) |
+| direct | 1 | 6 | 3 | 317 (312-322) | 53.2 (52.4-54.0) | 50 (50-50) | 51 (50-51) | 1.24 (1.22-1.26) |
+| lb | 16 | 96 | 3 | 3,211 (3,204-3,232) | 35.0 (34.9-35.2) | 180 (167-212) | 322 (315-478) | 12.54 (12.52-12.62) |
+| direct | 16 | 96 | 3 | 3,514 (3,503-3,533) | 37.6 (37.4-38.0) | 196 (196-198) | 292 (220-384) | 13.73 (13.68-13.80) |
+| lb | 64 | 384 | 3 | 9,717 (8,419-9,738) | 26.5 (25.4-26.8) | 358 (338-363) | 751 (605-837) | 37.96 (32.89-38.04) |
+| direct | 64 | 384 | 3 | 9,872 (9,726-9,893) | 26.7 (26.3-26.8) | 425 (421-426) | 564 (518-690) | 38.56 (37.99-38.65) |
+
+**gemma-4-26b-a4b** (endpoint ready 440 s; median and range over repeats)
+
+| Mode | Per-engine level | Clients | Repeats | Node agg (tok/s) | Per-request decode (tok/s) | TTFT p50 (ms) | TTFT max (ms) | Requests/s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| lb | 1 | 6 | 3 | 230 (228-233) | 38.9 (38.4-39.3) | 46 (46-46) | 98 (97-105) | 0.90 (0.89-0.91) |
+| direct | 1 | 6 | 3 | 226 (223-228) | 37.7 (37.3-38.0) | 45 (45-45) | 46 (46-47) | 0.88 (0.87-0.89) |
+| lb | 16 | 96 | 3 | 2,654 (2,635-2,662) | 28.6 (28.3-28.7) | 140 (136-170) | 312 (303-352) | 10.37 (10.29-10.40) |
+| direct | 16 | 96 | 3 | 2,755 (2,750-2,788) | 29.2 (29.2-29.7) | 185 (178-234) | 290 (255-291) | 10.76 (10.74-10.89) |
+| lb | 64 | 384 | 3 | 7,726 (7,695-7,778) | 20.8 (20.7-20.9) | 258 (258-259) | 534 (449-544) | 30.18 (30.06-30.38) |
+| direct | 64 | 384 | 3 | 7,740 (7,719-7,783) | 20.6 (20.6-20.8) | 272 (271-276) | 484 (444-529) | 30.23 (30.16-30.41) |
+
+**gemma-4-31b** (endpoint ready 310 s; median and range over repeats)
+
+| Mode | Per-engine level | Clients | Repeats | Node agg (tok/s) | Per-request decode (tok/s) | TTFT p50 (ms) | TTFT max (ms) | Requests/s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| lb | 1 | 6 | 3 | 101 (100-101) | 17.0 (16.9-17.1) | 78 (77-78) | 170 (123-202) | 0.39 (0.39-0.40) |
+| direct | 1 | 6 | 3 | 100 (100-101) | 16.8 (16.7-16.8) | 102 (102-102) | 128 (128-128) | 0.39 (0.39-0.39) |
+| lb | 16 | 96 | 3 | 1,239 (1,232-1,241) | 13.2 (13.1-13.2) | 271 (258-277) | 476 (415-544) | 4.84 (4.81-4.85) |
+| direct | 16 | 96 | 3 | 1,244 (1,241-1,248) | 13.1 (13.1-13.1) | 226 (224-226) | 330 (327-331) | 4.86 (4.85-4.87) |
+| lb | 64 | 384 | 3 | 3,512 (3,500-3,518) | 9.4 (9.4-9.4) | 484 (483-502) | 884 (811-916) | 13.72 (13.67-13.74) |
+| direct | 64 | 384 | 3 | 3,518 (3,509-3,525) | 9.3 (9.3-9.3) | 637 (635-642) | 741 (737-758) | 13.74 (13.71-13.77) |
+
+Reading (medians of three; "gap" = through the balancer against one client per engine):
+
+| Model | c=1 gap | c=16 gap | c=64 gap | Largest spread of three runs |
+|---|---:|---:|---:|---|
+| gpt-oss-20b (12 engines) | -0.4% | -12.6% | -13.4% | 3.2% |
+| Laguna XS 2.1 (6) | -2.8% | -14.0% | -4.0% | 6.1% |
+| Nemotron-3-Nano (6) | +3.9% | -8.6% | -1.6% | 13.6% (lb, c=64: 8,419 to 9,738) |
+| Gemma 4 26B-A4B (6) | +2.2% | -3.7% | -0.2% | 2.3% |
+| Gemma 4 31B (6) | +0.4% | -0.4% | -0.2% | 0.9% |
+| gpt-oss-120b (6) | +3.0% | -11.6% | -4.8% | 3.3% |
+
+(1) Of the 36 cells (6 models x 3 levels x 2 layouts), 31 have a spread of the three runs within 3.3% of the median; the other five are Laguna XS through the balancer at c=1 and c=16 (6.1% each), Laguna XS with one client per engine at c=16 (4.6%), Nemotron-3-Nano through the balancer at c=64 (13.6%: 8,419 to 9,738) and the gpt-oss-120b c=1 balancer row (3.3%, at the limit). (2) With identical work per request the balancer path matches one client per engine at c=1 (-2.8% to +3.9%) and loses 4% to 14% at c=16 for the fast engines (gpt-oss-20b, gpt-oss-120b, Laguna XS, Nano), up to 13% at c=64 for gpt-oss-20b; the slow dense Gemma 31B shows no gap (0.2% to 0.4%). The loss is largest where one Python balancer process carries the most concurrent streams per second (gpt-oss-20b at c=64: 768 streams, 91 requests/s); this was not tested with a second balancer process or a different balancer, so the cause is not proven. (3) gpt-oss-120b: 3,405 and 9,125 tok/s through the balancer at 16 and 64 requests per engine, 3,854 and 9,582 with one client per engine. (4) These are HTTP streaming rates with 256-token outputs at 64 requests per engine, not the 11,860 tok/s of the earlier offline-engine measurement (eager, 128 per engine, 128-token outputs): different tests, not to be subtracted.
+
 ## 5. What each knob does (from the tables above)
 
 | Knob | Measured effect | Use it when |
 |---|---|---|
-| XPU graph (`VLLM_XPU_ENABLE_XPU_GRAPH=1`, no `--enforce-eager`) | Decode: Laguna XS 17.4 to 45.2 tok/s (2.6x), Nemotron-3-Nano 18.8 to 58.1 (3.1x), Laguna S 14.3 to 36.8 (2.6x), Nemotron-3-Super 12.7 to 28.4 (2.2x), Nemotron-3-Ultra 7.8 to 20.3 (2.6x), gpt-oss-20b 61.8 to 97.8 (1.6x), gpt-oss-120b 26.3 to 60.0 (2.3x), Gemma 31B only 13.8 to 16.7 (1.2x). Prefill unchanged | Always for MoE and hybrid models; for dense models decode is bandwidth-bound and gains little. It does not fit the 96-layer Nemotron-4-340B (30-minute initialisation timeout) |
+| XPU graph (`VLLM_XPU_ENABLE_XPU_GRAPH=1`, no `--enforce-eager`) | Decode, MoE and hybrid models: Laguna XS 2.6x, Nemotron-3-Nano 3.1x, Nemotron-3.5-Lightning 3.1x, Bolt-74B 3.2x, Trinity-Mini 2.7x, Gemma 26B-A4B 2.4x, Granite 4.0-h-small 2.2x, Laguna S 2.6x, Nemotron-3-Super 2.2x, Nemotron-3-Ultra 2.6x, Super VL 3.0x, Trinity-Large 2.6x, gpt-oss-120b 2.3x to 2.4x, gpt-oss-20b 1.6x. **Dense models: Gemma 31B 1.15x, but Granite 4.2-30b 0.89x, Olmo 3.1 Think 0.81x and Olmo 3.1 Instruct 0.87x (the graph is slower; repeats agree to 1% to 3%, section 4.14)**. Prefill changes by -8% to +13%; at c = 64 the gain shrinks to 1.0x to 1.6x | Always for MoE and hybrid models; measure first for a dense model (the three above default to eager in `models.sh`). It does not fit the 96-layer Nemotron-4-340B (30-minute initialisation timeout) |
 | `--max-num-batched-tokens 16384` (default 8192) | Laguna XS 16k-token TTFT 1,344 to 908 ms, prefill 12,171 to 18,182 tok/s (+49%), burst +64%; Nemotron-3-Nano 4k prefill 6,081 to 12,307 tok/s (2.0x, TTFT 680 to 336 ms); gpt-oss-20b no change (a 4k prompt fits one chunk) | Whenever prompts exceed about 4k tokens. 4096 gives an intermediate gain, never better than 16384 |
 | TP2 to TP4 | MoE (Laguna XS, graph): prefill +9%, burst +13%, decode +4%, c=16 +13% for twice the tiles. Dense Gemma 31B: prefill 1,344 to 2,362 tok/s (1.8x), 4k TTFT 3,047 to 1,700 ms, decode 16.7 to 23.9 tok/s | Dense models where TTFT matters; for MoE use two TP2 engines instead |
 | MTP assistant drafter (Gemma 4) | Natural-text decode 16.7 to 38.9 / 46.0 / 55.3 tok/s at 2 / 3 / 5 draft tokens (2.3x / 2.8x / 3.3x), accept rate 83% / 75% / 62%; TTFT of the 8 chat prompts 84 ms (graph alone) to 187 / 209 / 245 ms at 2 / 3 / 5 draft tokens | Dense models on latency-first engines |
@@ -330,7 +499,7 @@ Reading:
 | EAGLE3 drafter | Gemma 31B 16.7 to 39.0 tok/s; gpt-oss-20b 97.8 to 112.9 (+15%) with c=16 throughput 699 to 456 | Optional |
 | n-gram speculation | Natural text: slower than no drafter (Laguna XS 29.7 vs 44.2, Gemma 31B 13.6 vs 16.7); the large figures on random prompts come from the model repeating itself | Do not use |
 | Tile placement | Spread between tile pairs 2% (graph) to 8% (eager) | Not a lever |
-| Prefix caching | Repeated 4k prompt: Laguna XS 235-290 ms to 44-65 ms. Hybrid Mamba models (Nemotron) have it off by default; with `--enable-prefix-caching` Nemotron-3-Nano later turns of a 5k-token conversation drop from 4,660 to 1,604 ms median TTFT and the run from 43.7 to 21.5 s (section 4.11) | Keep on; enable explicitly on hybrids |
+| Prefix caching | Repeated 4k prompt: Laguna XS 235-290 ms to 44-65 ms. Hybrid Mamba models (Nemotron) have it off by default and it works when enabled with `--enable-prefix-caching`: later-turn TTFT Nemotron-3-Nano 4,660 to 1,604 ms (2.9x, run 2.0x faster), Nemotron-3-Super 6,380 to 3,130 ms (2.0x, run 1.5x faster), Nemotron-3-Ultra 5,278 to 923 ms (5.7x, run 2.0x faster); hit rates 64% to 67% (sections 4.11, 4.11c) | Turn on for any multi-turn traffic on hybrid models (default on for Nemotron-3-Nano, Super and Ultra in `serve_api.sh` through `PREFIX_KEY`) |
 | Prefix-sticky routing (`lb.py --policy sticky`; bounded by default, `--sticky-load-factor 0` = unbounded) | Matched runs, 6 engines (4.11b: unbounded 41 s, bounded 52 s, round-robin 72 to 88 s on Gemma 31B): Laguna XS later-turn median 342 to 167 ms (p95 unchanged); Gemma 31B 6 x TP2 wall 75.5 to 46.0 s, p95 18.9 to 1.6 s, median unchanged. Cost: uneven engine load | Multi-turn or shared-prefix traffic across several engines |
 | Length-aware pools + sticky (`--policy length --sticky-in-pool`) | Matched runs, Gemma 31B on 2 x TP4 + 2 x TP2: wall 76.3 to 34.1 s (2.2x), out tok/s 45 to 100, later-turn p95 18.4 to 1.2 s, short-session p95 22.1 to 0.85 s | Dense models with mixed prompt lengths |
 | CPU KV offload (`--kv-offloading-size`) | Nemotron-3-Nano: no gain when the GPU cache holds the sessions (1,604 vs 1,582 ms); with a 65k-token GPU cache and 48 sessions later-turn TTFT 7,734 to 4,010 ms, wall 47.8 to 29.7 s | Only when live sessions exceed the GPU KV cache |
