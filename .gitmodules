@@ -1,0 +1,6 @@
+[submodule "sglang"]
+	path = sglang
+	url = https://github.com/sgl-project/sglang.git
+[submodule "sgl-kernel-xpu"]
+	path = sgl-kernel-xpu
+	url = https://github.com/sgl-project/sgl-kernel-xpu.git

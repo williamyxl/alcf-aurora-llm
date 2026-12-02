@@ -1,7 +1,8 @@
-# Allowlist: track recipes, launchers and docs only. Never weights, builds, overlays, logs, wheels, adapters, or the legacy tree.
+# Allowlist: track recipes, launchers and docs only. Never weights, builds, overlays, logs, wheels, adapters, or build trees (the first-campaign notes live under docs/archive).
 *
 !*/
 !.gitignore
+!.gitmodules
 !README.md
 
 # --- repo-wide ---
