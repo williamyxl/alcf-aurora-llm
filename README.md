@@ -128,7 +128,7 @@ common/
   llamacpp/*.pbs        llama.cpp recipes + MEASUREMENTS.md (imported campaign notes)
   vllm/*.pbs            vLLM recipes
   training/             LoRA smoke tests (reference only; env no longer exists; paths now derive from the repo or $WORKDIR)
-docs/                   RESULTS.md (all measured results), MODELS.md (model catalog), ENGINES.md (versions, switches, hardware),
+docs/                   SESSION_RECOVERY.md (start here when resuming), RESULTS.md (all measured results), MODELS.md (model catalog), ENGINES.md (versions, switches, hardware),
                         202612_plan.md (the campaign plan and its outcomes), archive/ (first-campaign notes and the three early plans)
 sglang/, sgl-kernel-xpu/  upstream SGLang checkouts as git submodules (`git submodule update --init` fetches them; no recipe or result here uses SGLang)
 data/   (gitignored)    store/ weights  models/<model>/<variant> links  llamacpp/ builds  overlay/  -- relocate with DATA=
